@@ -6,7 +6,7 @@ services:
     region: oregon
     buildCommand: cd backend && npm install
     startCommand: cd backend && npm start
-    healthCheckPath: /api/health
+    healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
         fromDatabase:

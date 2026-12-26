@@ -71,6 +71,21 @@ const getProductReference = (message, products) => {
     };
   }
 
+  // Match any known product SKU directly (e.g., "Why is product M101 high risk?")
+  const directSkuProduct = products.find((candidate) => {
+    const rawSku = String(candidate.sku || "").trim();
+    if (!rawSku) return false;
+    const escaped = rawSku.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\b${escaped}\\b`, "i").test(message);
+  });
+  if (directSkuProduct) {
+    return {
+      kind: "sku",
+      value: directSkuProduct.sku,
+      product: directSkuProduct,
+    };
+  }
+
   const matchingNames = products.filter((candidate) => {
     const name = normalize(candidate.name);
     return name && message.toLowerCase().includes(name);
