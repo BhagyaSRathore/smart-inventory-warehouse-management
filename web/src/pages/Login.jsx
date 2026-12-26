@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Eye, EyeOff, Lock, Mail, PackageCheck } from 'lucide-react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export default function Login() {
@@ -12,10 +12,10 @@ export default function Login() {
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const redirectTo = location.state?.from?.pathname || '/dashboard';
+
   if (isAuthenticated) {
-    const redirectTo = location.state?.from?.pathname || '/dashboard';
-    navigate(redirectTo, { replace: true });
-    return null;
+    return <Navigate to={redirectTo} replace />;
   }
 
   const handleChange = (event) => {
@@ -36,7 +36,7 @@ export default function Login() {
       setIsSubmitting(true);
       setError('');
       await login({ email: form.email.trim(), password: form.password });
-      navigate('/dashboard', { replace: true });
+      navigate(redirectTo, { replace: true });
     } catch (requestError) {
       const message = requestError?.data?.message || requestError?.message || 'Login failed. Please try again.';
       setError(message);

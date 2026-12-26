@@ -7,9 +7,13 @@ let db;
 
 if (isSimpleMode) {
   console.log('🚀 Running in SIMPLE MODE (In-Memory Database)');
-  
-  // In simple mode, db will be set by server-simple.js via global.db
-  // We just create a passthrough
+
+  if (!global.db) {
+    const { initializeDatabase, simpleDb } = await import('../simple-db.js');
+    await initializeDatabase();
+    global.db = { orm: { public: simpleDb } };
+  }
+
   db = {
     get orm() {
       if (!global.db) {
