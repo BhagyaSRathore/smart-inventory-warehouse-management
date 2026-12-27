@@ -88,9 +88,11 @@ CREATE TABLE "product" (
   "categoryId" INTEGER REFERENCES "category"("id"),
   "supplierId" INTEGER REFERENCES "supplier"("id"),
   "price" DECIMAL(10,2) NOT NULL,
+  "costPrice" DECIMAL(10,2),
   "reorderLevel" INTEGER DEFAULT 10 NOT NULL,
   "safetyStock" INTEGER DEFAULT 5 NOT NULL,
   "barcode" TEXT,
+  "imageUrl" TEXT,
   "createdAt" TIMESTAMPTZ DEFAULT NOW() NOT NULL,
   "updatedAt" TIMESTAMPTZ DEFAULT NOW() NOT NULL
 );
@@ -142,10 +144,12 @@ CREATE TABLE "orderItem" (
 CREATE TABLE "notification" (
   "id" SERIAL PRIMARY KEY,
   "userId" INTEGER REFERENCES "app_user"("id") ON DELETE SET NULL,
-  "type" TEXT NOT NULL,
+  "type" TEXT DEFAULT 'SYSTEM_ALERT' NOT NULL,
   "title" TEXT NOT NULL,
   "message" TEXT NOT NULL,
-  "isRead" BOOLEAN DEFAULT FALSE NOT NULL,
+  "severity" TEXT DEFAULT 'INFO' NOT NULL,
+  "read" BOOLEAN DEFAULT FALSE NOT NULL,
+  "actionUrl" TEXT,
   "createdAt" TIMESTAMPTZ DEFAULT NOW() NOT NULL
 );
 

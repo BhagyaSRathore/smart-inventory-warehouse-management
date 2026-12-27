@@ -700,72 +700,51 @@ export const getLowStock = async (req, res) => {
 
 export const getInventories = async (req, res) => {
   try {
-    // Get all inventory records
-    const inventories = await db.orm.public.Inventory.all();
+    const [inventories, products, warehouses, racks] = await Promise.all([
+      db.orm.public.Inventory.all(),
+      db.orm.public.Product.all(),
+      db.orm.public.Warehouse.all(),
+      db.orm.public.Rack.all(),
+    ]);
 
-    // Get all products
-    const products = await db.orm.public.Product.all();
+    const productMap = Object.fromEntries(products.map((p) => [p.id, p]));
+    const warehouseMap = Object.fromEntries(warehouses.map((w) => [w.id, w]));
+    const rackMap = Object.fromEntries(racks.map((r) => [r.id, r]));
 
-    // Create product map
-    const productMap = {};
+    const enrichedInventories = inventories.map((inv) => {
+      const product = productMap[inv.productId];
+      const warehouse = warehouseMap[inv.warehouseId];
+      const rack = inv.rackId ? rackMap[inv.rackId] : null;
 
-    products.forEach(product => {
-      productMap[product.id] = product;
+      return {
+        id: inv.id,
+        productId: inv.productId,
+        warehouseId: inv.warehouseId,
+        rackId: inv.rackId,
+        quantity: inv.quantity,
+        product: product
+          ? {
+              id: product.id,
+              name: product.name,
+              sku: product.sku,
+              reorderLevel: product.reorderLevel,
+              safetyStock: product.safetyStock,
+            }
+          : null,
+        warehouse: warehouse
+          ? {
+              id: warehouse.id,
+              name: warehouse.name,
+            }
+          : null,
+        rack: rack
+          ? {
+              id: rack.id,
+              name: rack.name,
+            }
+          : null,
+      };
     });
-
-    // Enrich inventory data
-    const enrichedInventories = await Promise.all(
-      inventories.map(async inv => {
-        const product = productMap[inv.productId];
-
-        // Get warehouse
-        const warehouse =
-          await db.orm.public.Warehouse.first({
-            id: inv.warehouseId,
-          });
-
-        // Get rack if available
-        let rack = null;
-
-        if (inv.rackId) {
-          rack = await db.orm.public.Rack.first({
-            id: inv.rackId,
-          });
-        }
-
-        return {
-          id: inv.id,
-          productId: inv.productId,
-          warehouseId: inv.warehouseId,
-          rackId: inv.rackId,
-          quantity: inv.quantity,
-
-          product: product
-            ? {
-                id: product.id,
-                name: product.name,
-                sku: product.sku,
-                reorderLevel: product.reorderLevel,
-                safetyStock: product.safetyStock,
-              }
-            : null,
-
-          warehouse: warehouse
-            ? {
-                id: warehouse.id,
-                name: warehouse.name,
-              }
-            : null,
-
-          rack: rack
-            ? {
-                id: rack.id,
-                name: rack.name,
-              }
-            : null,
-        };
-      }),
-    );
 
     res.status(200).json({
       message: 'Inventory fetched successfully',
