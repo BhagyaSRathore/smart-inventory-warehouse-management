@@ -1,180 +1,238 @@
-import { useState } from 'react';
-import { Eye, EyeOff, Lock, Mail, PackageCheck } from 'lucide-react';
-import { Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { SignIn } from '@clerk/react';
+import { BarChart3, Boxes, PackageCheck, ShieldCheck, Sparkles } from 'lucide-react';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
-export default function Login() {
-  const navigate = useNavigate();
-  const location = useLocation();
-  const { login, isAuthenticated } = useAuth();
-  const [form, setForm] = useState({ email: 'admin@inventory.com', password: 'admin123' });
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+const FEATURES = [
+  {
+    icon: Boxes,
+    title: 'Real-Time Stock Visibility',
+    text: 'Track inventory across warehouses, racks, and SKUs with instant low-stock alerts.',
+  },
+  {
+    icon: BarChart3,
+    title: 'Demand & Restock Intelligence',
+    text: 'Forecast upcoming demand and prioritize replenishment before stockouts happen.',
+  },
+  {
+    icon: Sparkles,
+    title: 'AI Warehouse Assistant',
+    text: 'Ask natural-language questions about stock levels, orders, and risk trends.',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Enterprise Clerk Security',
+    text: 'Passwordless, social SSO, and multi-factor authentication powered by Clerk.',
+  },
+];
 
+const clerkAppearance = {
+  variables: {
+    colorPrimary: '#2563eb',
+    colorText: '#172554',
+    colorTextSecondary: '#64748b',
+    colorBackground: '#ffffff',
+    colorInputBackground: '#f3f7fc',
+    colorInputText: '#172554',
+    borderRadius: '12px',
+    fontFamily: 'Plus Jakarta Sans, Inter, system-ui, sans-serif',
+  },
+  elements: {
+    rootBox: { width: '100%', maxWidth: '420px' },
+    card: {
+      boxShadow: '0 20px 50px rgba(23, 37, 84, 0.10)',
+      border: '1px solid #e2eaf4',
+      borderRadius: '20px',
+    },
+    formButtonPrimary: {
+      background: 'linear-gradient(135deg, #2563eb 0%, #3b82f6 100%)',
+      boxShadow: '0 10px 18px rgba(37, 99, 235, 0.25)',
+      textTransform: 'none',
+      fontWeight: 600,
+    },
+    footerActionLink: {
+      color: '#2563eb',
+      fontWeight: 600,
+    },
+  },
+};
+
+export default function Login() {
+  const location = useLocation();
+  const { isAuthenticated, isClerkEnabled } = useAuth();
   const redirectTo = location.state?.from?.pathname || '/dashboard';
 
   if (isAuthenticated) {
     return <Navigate to={redirectTo} replace />;
   }
 
-  const handleChange = (event) => {
-    const { name, value } = event.target;
-    setForm((prev) => ({ ...prev, [name]: value }));
-    if (error) setError('');
-  };
-
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-
-    if (!form.email.trim() || !form.password.trim()) {
-      setError('Email and password are required.');
-      return;
-    }
-
-    try {
-      setIsSubmitting(true);
-      setError('');
-      await login({ email: form.email.trim(), password: form.password });
-      navigate(redirectTo, { replace: true });
-    } catch (requestError) {
-      const message = requestError?.data?.message || requestError?.message || 'Login failed. Please try again.';
-      setError(message);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
   return (
-    <div style={{
-      minHeight: '100vh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: 'linear-gradient(135deg, #eef2ff 0%, #f9fafb 40%, #ecfeff 100%)',
-      padding: '24px'
-    }}>
-      <div style={{
-        width: '100%',
-        maxWidth: '440px',
-        background: '#ffffff',
-        border: '1px solid #e5e7eb',
-        borderRadius: '24px',
-        boxShadow: '0 20px 55px rgba(17, 24, 39, 0.12)',
-        overflow: 'hidden'
-      }}>
-        <div style={{
-          padding: '32px 32px 20px',
-          background: 'linear-gradient(135deg, #4f46e5 0%, #1d4ed8 100%)',
-          color: '#ffffff'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
-            <div style={{
-              width: '48px',
-              height: '48px',
-              borderRadius: '14px',
-              background: 'rgba(255,255,255,0.2)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center'
-            }}>
-              <PackageCheck size={24} />
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+        background: 'linear-gradient(135deg, #f8fafc 0%, #eef2ff 50%, #ecfeff 100%)',
+      }}
+    >
+      {/* Left Brand / Feature Showcase */}
+      <div
+        style={{
+          padding: '48px clamp(24px, 5vw, 64px)',
+          background: 'linear-gradient(145deg, #0f172a 0%, #1e1b4b 55%, #1d4ed8 100%)',
+          color: '#ffffff',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          gap: '40px',
+        }}
+      >
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '48px' }}>
+            <div
+              style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '14px',
+                background: 'rgba(255,255,255,0.14)',
+                border: '1px solid rgba(255,255,255,0.2)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <PackageCheck size={26} />
             </div>
             <div>
-              <div style={{ fontSize: '12px', letterSpacing: '0.14em', textTransform: 'uppercase', opacity: 0.8 }}>Warehouse OS</div>
-              <h1 style={{ fontSize: '28px', margin: 0, fontWeight: 700 }}>SmartInventory</h1>
+              <div
+                style={{
+                  fontSize: '11px',
+                  letterSpacing: '0.16em',
+                  textTransform: 'uppercase',
+                  color: '#c7d2fe',
+                  fontWeight: 600,
+                }}
+              >
+                Warehouse OS
+              </div>
+              <h1 style={{ margin: 0, fontSize: '26px', fontWeight: 700, letterSpacing: '-0.02em' }}>
+                SmartInventory
+              </h1>
             </div>
           </div>
-          <p style={{ margin: 0, opacity: 0.9, lineHeight: 1.6 }}>Secure inventory, warehouse, and order management for your operations team.</p>
-        </div>
 
-        <form onSubmit={handleSubmit} style={{ padding: '28px 32px 32px' }}>
-          <div style={{ marginBottom: '24px' }}>
-            <h2 style={{ margin: '0 0 8px', fontSize: '28px', color: '#111827' }}>Welcome back</h2>
-            <p style={{ margin: 0, color: '#6b7280' }}>Sign in to continue managing inventory</p>
-          </div>
-
-          {error && (
-            <div role="alert" style={{
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#b91c1c',
-              borderRadius: '12px',
-              padding: '12px 14px',
-              marginBottom: '18px',
-              fontSize: '14px'
-            }}>
-              {error}
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gap: '18px' }}>
-            <label style={{ display: 'grid', gap: '8px', color: '#374151', fontWeight: 600 }}>
-              <span>Email</span>
-              <div style={{ position: 'relative' }}>
-                <Mail size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#6b7280' }} />
-                <input
-                  type="email"
-                  name="email"
-                  value={form.email}
-                  onChange={handleChange}
-                  autoComplete="email"
-                  placeholder="you@company.com"
-                  style={{ width: '100%', padding: '14px 14px 14px 44px', borderRadius: '12px', border: '1px solid #d1d5db', fontSize: '15px', outline: 'none' }}
-                />
-              </div>
-            </label>
-
-            <label style={{ display: 'grid', gap: '8px', color: '#374151', fontWeight: 600 }}>
-              <span>Password</span>
-              <div style={{ position: 'relative' }}>
-                <Lock size={18} style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)', color: '#6b7280' }} />
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  name="password"
-                  value={form.password}
-                  onChange={handleChange}
-                  autoComplete="current-password"
-                  placeholder="Enter your password"
-                  style={{ width: '100%', padding: '14px 52px 14px 44px', borderRadius: '12px', border: '1px solid #d1d5db', fontSize: '15px', outline: 'none' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', color: '#6b7280', cursor: 'pointer' }}
-                >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                </button>
-              </div>
-            </label>
-          </div>
-
-          <button
-            type="submit"
-            disabled={isSubmitting}
+          <h2
             style={{
-              marginTop: '24px',
-              width: '100%',
-              border: 'none',
-              borderRadius: '12px',
-              padding: '14px 18px',
-              background: 'linear-gradient(135deg, #4f46e5 0%, #4338ca 100%)',
-              color: '#ffffff',
-              fontSize: '15px',
-              fontWeight: 700,
-              cursor: isSubmitting ? 'not-allowed' : 'pointer',
-              opacity: isSubmitting ? 0.7 : 1,
-              boxShadow: '0 10px 18px rgba(79, 70, 229, 0.25)'
+              margin: '0 0 16px',
+              fontSize: 'clamp(28px, 3.2vw, 42px)',
+              lineHeight: 1.15,
+              fontWeight: 800,
+              letterSpacing: '-0.03em',
             }}
           >
-            {isSubmitting ? 'Signing in...' : 'Sign in'}
-          </button>
+            Smarter Inventory &amp; Warehouse Operations
+          </h2>
+          <p style={{ margin: '0 0 36px', fontSize: '16px', lineHeight: 1.65, color: '#cbd5e1', maxWidth: '480px' }}>
+            Sign in seamlessly with Clerk to manage products, stock movements, orders, and AI-powered restock
+            insights from one unified command center.
+          </p>
 
-          <div style={{ marginTop: '18px', textAlign: 'center', color: '#6b7280', fontSize: '13px' }}>
-            Demo access: admin@inventory.com / admin123
+          <div style={{ display: 'grid', gap: '18px', maxWidth: '480px' }}>
+            {FEATURES.map(({ icon: Icon, title, text }) => (
+              <div key={title} style={{ display: 'flex', alignItems: 'flex-start', gap: '14px' }}>
+                <div
+                  style={{
+                    width: '38px',
+                    height: '38px',
+                    borderRadius: '10px',
+                    background: 'rgba(255,255,255,0.1)',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Icon size={18} color="#a5b4fc" />
+                </div>
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '15px', marginBottom: '2px' }}>{title}</div>
+                  <div style={{ fontSize: '13.5px', color: '#cbd5e1', lineHeight: 1.5 }}>{text}</div>
+                </div>
+              </div>
+            ))}
           </div>
-        </form>
+        </div>
+
+        <div style={{ fontSize: '13px', color: '#94a3b8' }}>
+          Secured by Clerk Authentication • Smart Inventory &amp; Warehouse Management
+        </div>
+      </div>
+
+      {/* Right Clerk Sign-In Panel */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '40px 24px',
+        }}
+      >
+        {isClerkEnabled ? (
+          <SignIn
+            routing="path"
+            path="/login"
+            signUpUrl="/sign-up"
+            fallbackRedirectUrl={redirectTo}
+            appearance={clerkAppearance}
+          />
+        ) : (
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '440px',
+              background: '#ffffff',
+              border: '1px solid #e5e7eb',
+              borderRadius: '20px',
+              padding: '32px',
+              boxShadow: '0 20px 55px rgba(17, 24, 39, 0.08)',
+            }}
+          >
+            <h2 style={{ margin: '0 0 10px', fontSize: '22px', color: '#111827' }}>Clerk Setup Required</h2>
+            <p style={{ margin: '0 0 18px', fontSize: '14px', color: '#4b5563', lineHeight: 1.6 }}>
+              Add your Clerk keys to enable sign-in and sign-up:
+            </p>
+            <pre
+              style={{
+                background: '#0f172a',
+                color: '#e2e8f0',
+                padding: '14px 16px',
+                borderRadius: '12px',
+                fontSize: '12.5px',
+                overflowX: 'auto',
+                margin: '0 0 18px',
+              }}
+            >
+{`# web/.env (and Vercel)
+VITE_CLERK_PUBLISHABLE_KEY=pk_test_...
+
+# backend/.env (and Render)
+CLERK_SECRET_KEY=sk_test_...`}
+            </pre>
+            <p style={{ margin: 0, fontSize: '13px', color: '#6b7280', lineHeight: 1.5 }}>
+              Get your keys from{' '}
+              <a
+                href="https://dashboard.clerk.com"
+                target="_blank"
+                rel="noreferrer"
+                style={{ color: '#4f46e5', fontWeight: 600 }}
+              >
+                dashboard.clerk.com
+              </a>
+              , then restart the Vite dev server.
+            </p>
+          </div>
+        )}
       </div>
     </div>
   );

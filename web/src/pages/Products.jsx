@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { createProduct, getCategories, getInventory, getProducts, getSuppliers } from '../services/api';
+import { Download, Upload } from 'lucide-react';
 import StatusBadge from '../components/StatusBadge';
+import CsvImportModal from '../components/CsvImportModal';
 
 export default function Products() {
   const [products, setProducts] = useState([]);
@@ -14,6 +16,7 @@ export default function Products() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
@@ -153,6 +156,28 @@ export default function Products() {
     return matchesSearch && matchesCategory && matchesStatus;
   });
 
+  const handleExportCsv = () => {
+    const header = 'name,sku,category,supplier,price,stock,status';
+    const rows = filteredProducts.map((p) =>
+      [
+        `"${String(p.name || '').replace(/"/g, '""')}"`,
+        `"${String(p.sku || '').replace(/"/g, '""')}"`,
+        `"${String(p.category || '').replace(/"/g, '""')}"`,
+        `"${String(p.supplier || '').replace(/"/g, '""')}"`,
+        Number(p.price || 0),
+        Number(p.totalQuantity || 0),
+        p.status,
+      ].join(',')
+    );
+    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'smart-inventory-products-export.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (loading) {
     return <div className="card"><div className="empty-state"><div className="empty-state-title">Loading products…</div></div></div>;
   }
@@ -171,7 +196,25 @@ export default function Products() {
       <div className="card" style={{ marginBottom: '24px' }}>
         <div className="card-header">
           <h3 className="card-title">Product List</h3>
-          <button className="btn btn-primary" type="button" onClick={() => setIsModalOpen(true)}><span>➕</span> Add Product</button>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              onClick={handleExportCsv}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Download size={16} /> Export CSV
+            </button>
+            <button
+              className="btn btn-secondary"
+              type="button"
+              onClick={() => setIsCsvModalOpen(true)}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+            >
+              <Upload size={16} /> Import CSV
+            </button>
+            <button className="btn btn-primary" type="button" onClick={() => setIsModalOpen(true)}><span>➕</span> Add Product</button>
+          </div>
         </div>
 
         <div className="filters">
@@ -712,6 +755,14 @@ export default function Products() {
           </div>
         </div>
       )}
+      <CsvImportModal
+        isOpen={isCsvModalOpen}
+        mode="products"
+        categories={categories}
+        suppliers={suppliers}
+        onClose={() => setIsCsvModalOpen(false)}
+        onSuccess={loadProducts}
+      />
     </div>
   );
 }

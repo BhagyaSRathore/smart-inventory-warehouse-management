@@ -1,5 +1,11 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api";
 
+let externalTokenGetter = null;
+
+export const registerAuthTokenGetter = (getter) => {
+  externalTokenGetter = typeof getter === "function" ? getter : null;
+};
+
 export const clearAuthSession = () => {
   if (typeof window === "undefined") return;
   localStorage.removeItem("token");
@@ -15,7 +21,19 @@ export const setAuthSession = (token, user) => {
 };
 
 async function apiRequest(endpoint, options = {}) {
-  const token = localStorage.getItem("token");
+  let token = null;
+
+  if (externalTokenGetter) {
+    try {
+      token = await externalTokenGetter();
+    } catch {
+      token = null;
+    }
+  }
+
+  if (!token) {
+    token = localStorage.getItem("token");
+  }
 
   const response = await fetch(`${API_BASE_URL}${endpoint}`, {
     ...options,
@@ -36,7 +54,12 @@ async function apiRequest(endpoint, options = {}) {
   }
 
   if (!response.ok) {
-    if (response.status === 401 && endpoint !== "/auth/login" && endpoint !== "/auth/change-password") {
+    if (
+      response.status === 401 &&
+      !externalTokenGetter &&
+      endpoint !== "/auth/login" &&
+      endpoint !== "/auth/change-password"
+    ) {
       clearAuthSession();
     }
 

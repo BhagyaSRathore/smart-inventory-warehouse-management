@@ -1,48 +1,48 @@
-import {
-  Bell,
-  LogOut,
-  Menu,
-  Search,
-  Settings,
-} from 'lucide-react';
-
-import {
-  useEffect,
-  useMemo,
-  useState,
-} from 'react';
-
-import { useNavigate } from 'react-router-dom';
-
+import { useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Bell, LogOut, Menu, Search, Settings } from 'lucide-react';
+import { UserButton } from '@clerk/react';
 import { useAuth } from '../context/AuthContext';
-
 import {
   getNotifications,
-  getUnreadNotificationCount,
   markAllNotificationsAsRead,
   markNotificationAsRead,
 } from '../services/api';
-
 import './Topbar.css';
 
-export default function Topbar() {
-  const navigate = useNavigate();
+const ROUTE_META = {
+  '/dashboard': { title: 'Inventory Management Dashboard', crumb: 'Home / Dashboard' },
+  '/products': { title: 'Products Management', crumb: 'Home / Products' },
+  '/inventory': { title: 'Inventory Overview', crumb: 'Home / Inventory' },
+  '/warehouses': { title: 'Warehouse Management', crumb: 'Home / Warehouses' },
+  '/suppliers': { title: 'Supplier Management', crumb: 'Home / Suppliers' },
+  '/orders': { title: 'Order Management', crumb: 'Home / Orders' },
+  '/stock-movements': { title: 'Stock Movements', crumb: 'Home / Stock Movements' },
+  '/ai-assistant': { title: 'AI Inventory Assistant', crumb: 'Home / AI Assistant' },
+  '/predictions': { title: 'Demand Prediction', crumb: 'Home / Predictions' },
+  '/restock': { title: 'Restock Recommendations', crumb: 'Home / Restock' },
+  '/notifications': { title: 'Notification Center', crumb: 'Home / Notifications' },
+  '/settings': { title: 'System Settings', crumb: 'Home / Settings' },
+  '/profile': { title: 'Manager Profile', crumb: 'Home / Profile' },
+};
 
-  const { user, logout } = useAuth();
+function getRouteMeta(pathname) {
+  if (ROUTE_META[pathname]) return ROUTE_META[pathname];
+  if (pathname.startsWith('/products/')) return { title: 'Product Details', crumb: 'Home / Products / Details' };
+  if (pathname.startsWith('/warehouses/')) return { title: 'Warehouse Details', crumb: 'Home / Warehouses / Details' };
+  return { title: 'SmartInventory', crumb: 'Home' };
+}
+
+export default function Topbar({ onMenuClick }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { user, logout, isClerkEnabled } = useAuth();
 
   const [notifications, setNotifications] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [loading, setLoading] = useState(false);
-
-  // =========================================
-  // LOCAL USER
-  // =========================================
-
+  const [searchQuery, setSearchQuery] = useState('');
   const [currentUser, setCurrentUser] = useState(user || {});
-
-  // =========================================
-  // KEEP USER IN SYNC
-  // =========================================
 
   useEffect(() => {
     setCurrentUser(user || {});
@@ -52,119 +52,58 @@ export default function Topbar() {
     const refreshUser = () => {
       try {
         const savedUser = localStorage.getItem('user');
-
-        if (savedUser) {
-          const parsedUser = JSON.parse(savedUser);
-
-          setCurrentUser(parsedUser);
-        }
-      } catch (error) {
-        console.error(
-          'Failed to refresh user:',
-          error
-        );
+        if (savedUser) setCurrentUser(JSON.parse(savedUser));
+      } catch {
+        // ignore
       }
     };
-
-    // Profile save ke baad ye event fire hoga
-    window.addEventListener(
-      'auth:login',
-      refreshUser
-    );
-
-    // Agar localStorage kisi aur tab se change ho
-    window.addEventListener(
-      'storage',
-      refreshUser
-    );
-
+    window.addEventListener('auth:login', refreshUser);
+    window.addEventListener('storage', refreshUser);
     return () => {
-      window.removeEventListener(
-        'auth:login',
-        refreshUser
-      );
-
-      window.removeEventListener(
-        'storage',
-        refreshUser
-      );
+      window.removeEventListener('auth:login', refreshUser);
+      window.removeEventListener('storage', refreshUser);
     };
   }, []);
-
-  // =========================================
-  // DISPLAY USER
-  // =========================================
-
-  const displayName =
-    currentUser?.name ||
-    currentUser?.username ||
-    currentUser?.email ||
-    'Administrator';
-
-  const initials =
-    displayName.charAt(0).toUpperCase();
-
-  const userRole =
-    currentUser?.role ||
-    'Administrator';
-
-  // =========================================
-  // UNREAD COUNT
-  // =========================================
-
-  const unreadCount = useMemo(
-    () =>
-      notifications.filter(
-        (item) => !item.read
-      ).length,
-    [notifications]
-  );
-
-  // =========================================
-  // LOAD NOTIFICATIONS
-  // =========================================
 
   useEffect(() => {
     const loadNotifications = async () => {
       try {
-        const response =
-          await getNotifications();
-
+        const response = await getNotifications();
         setNotifications(response || []);
       } catch {
         setNotifications([]);
       }
     };
-
     loadNotifications();
+    window.addEventListener('notifications:updated', loadNotifications);
+    return () => window.removeEventListener('notifications:updated', loadNotifications);
   }, []);
 
-  // =========================================
-  // LOGOUT
-  // =========================================
+  const meta = getRouteMeta(location.pathname);
+  const displayName = currentUser?.name || currentUser?.username || currentUser?.email || 'Warehouse Manager';
+  const initials = displayName.charAt(0).toUpperCase();
+  const userRole = String(currentUser?.role || 'WAREHOUSE_MANAGER').replace(/_/g, ' ');
+  const unreadCount = useMemo(() => notifications.filter((item) => !item.read).length, [notifications]);
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    if (searchQuery.trim()) {
+      navigate('/products');
+    }
+  };
 
   const handleLogout = () => {
     logout();
-
-    navigate('/login', {
-      replace: true,
-    });
+    navigate('/login', { replace: true });
   };
-
-  // =========================================
-  // MARK ALL READ
-  // =========================================
 
   const handleMarkAllRead = async () => {
     try {
       setLoading(true);
-
       await markAllNotificationsAsRead();
-
-      const updated =
-        await getNotifications();
-
+      const updated = await getNotifications();
       setNotifications(updated || []);
+      window.dispatchEvent(new CustomEvent('notifications:updated'));
     } catch {
       // ignore
     } finally {
@@ -172,182 +111,103 @@ export default function Topbar() {
     }
   };
 
-  // =========================================
-  // NOTIFICATION CLICK
-  // =========================================
-
-  const handleNotificationClick = async (
-    notificationId
-  ) => {
-    await markNotificationAsRead(
-      notificationId
-    );
-
-    const updated =
-      await getNotifications();
-
-    setNotifications(updated || []);
-
-    if (notificationId) {
-      navigate('/notifications');
+  const handleNotificationClick = async (notificationId) => {
+    try {
+      await markNotificationAsRead(notificationId);
+      const updated = await getNotifications();
+      setNotifications(updated || []);
+      window.dispatchEvent(new CustomEvent('notifications:updated'));
+    } catch {
+      // ignore
     }
+    setMenuOpen(false);
+    navigate('/notifications');
   };
 
   return (
     <header className="topbar">
-
-      {/* =====================================
-          LEFT
-      ===================================== */}
-
       <div className="topbar-left">
-
         <button
           className="menu-button"
           type="button"
+          onClick={onMenuClick}
+          aria-label="Open navigation menu"
         >
           <Menu size={20} />
         </button>
+        <div>
+          <h1 className="topbar-page-title">{meta.title}</h1>
+          <p className="topbar-breadcrumb">{meta.crumb}</p>
+        </div>
+      </div>
 
-        <div className="topbar-search">
-
+      <div className="topbar-right">
+        <form className="topbar-search" onSubmit={handleSearchSubmit}>
           <span className="search-icon">
-            <Search size={18} />
+            <Search size={16} />
           </span>
-
           <input
             type="search"
             className="search-input"
-            placeholder="Search products, inventory, orders..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search products, SKUs..."
           />
-
-        </div>
-
-      </div>
-
-
-      {/* =====================================
-          RIGHT
-      ===================================== */}
-
-      <div className="topbar-right">
-
-        {/* NOTIFICATIONS */}
+        </form>
 
         <div className="notification-dropdown-wrapper">
-
           <button
             className="icon-button"
             type="button"
-            onClick={() =>
-              setMenuOpen(
-                (prev) => !prev
-              )
-            }
+            onClick={() => setMenuOpen((prev) => !prev)}
             aria-label="Notifications"
           >
-
-            <Bell size={20} />
-
+            <Bell size={18} />
             {unreadCount > 0 && (
               <span className="icon-button-badge">
-                {unreadCount > 9
-                  ? '9+'
-                  : unreadCount}
+                {unreadCount > 9 ? '9+' : unreadCount}
               </span>
             )}
-
           </button>
-
 
           {menuOpen && (
             <div className="notification-dropdown">
-
               <div className="notification-header">
-
-                <strong>
-                  Notifications
-                </strong>
-
+                <strong>Notifications</strong>
                 <button
                   type="button"
                   className="link-button"
-                  onClick={
-                    handleMarkAllRead
-                  }
-                  disabled={
-                    loading ||
-                    unreadCount === 0
-                  }
+                  onClick={handleMarkAllRead}
+                  disabled={loading || unreadCount === 0}
                 >
                   Mark all read
                 </button>
-
               </div>
-
-
               <div className="notification-list">
-
                 {notifications.length ? (
-
-                  notifications
-                    .slice(0, 5)
-                    .map((item) => (
-
-                      <button
-                        key={item.id}
-                        type="button"
-                        className={`notification-item ${
-                          item.read
-                            ? 'read'
-                            : 'unread'
-                        }`}
-                        onClick={() =>
-                          handleNotificationClick(
-                            item.id
-                          )
-                        }
-                      >
-
-                        <div className="notification-title-row">
-
-                          <span className="notification-type">
-                            {item.type}
-                          </span>
-
-                          {!item.read && (
-                            <span className="notification-dot" />
-                          )}
-
-                        </div>
-
-
-                        <div className="notification-message">
-                          {item.title}
-                        </div>
-
-
-                        <div className="notification-meta">
-                          {new Date(
-                            item.createdAt
-                          ).toLocaleString()}
-                        </div>
-
-                      </button>
-
-                    ))
-
+                  notifications.slice(0, 5).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`notification-item ${item.read ? 'read' : 'unread'}`}
+                      onClick={() => handleNotificationClick(item.id)}
+                    >
+                      <div className="notification-title-row">
+                        <span className="notification-type">
+                          {String(item.type || 'SYSTEM').replace(/_/g, ' ')}
+                        </span>
+                        {!item.read && <span className="notification-dot" />}
+                      </div>
+                      <div className="notification-message">{item.title}</div>
+                      <div className="notification-meta">
+                        {item.createdAt ? new Date(item.createdAt).toLocaleString('en-IN') : 'Recent'}
+                      </div>
+                    </button>
+                  ))
                 ) : (
-
-                  <div className="notification-empty">
-                    No notifications
-                  </div>
-
+                  <div className="notification-empty">No notifications</div>
                 )}
-
               </div>
-
-
               <button
                 type="button"
                 className="notification-view-all"
@@ -358,78 +218,51 @@ export default function Topbar() {
               >
                 View all notifications
               </button>
-
             </div>
           )}
-
         </div>
 
-
-        {/* SETTINGS */}
-
         <button
           className="icon-button"
           type="button"
-          onClick={() =>
-            navigate('/settings')
-          }
+          onClick={() => navigate('/settings')}
           aria-label="Settings"
         >
-          <Settings size={20} />
+          <Settings size={18} />
         </button>
 
+        {!isClerkEnabled && (
+          <button
+            className="icon-button"
+            type="button"
+            onClick={handleLogout}
+            title="Logout"
+            aria-label="Logout"
+          >
+            <LogOut size={17} />
+          </button>
+        )}
 
-        {/* LOGOUT */}
+        <div className="topbar-divider" />
 
-        <button
-          className="icon-button"
-          type="button"
-          onClick={handleLogout}
-          title="Logout"
-          aria-label="Logout"
-        >
-          <LogOut size={18} />
-        </button>
-
-
-        {/* DIVIDER */}
-
-        <div className="topbar-divider"></div>
-
-
-        {/* =================================
-            USER PROFILE
-        ================================= */}
-
-        <button
-          type="button"
-          className="user-profile"
-          onClick={() =>
-            navigate('/profile')
-          }
-        >
-
-          <div className="user-avatar">
-            {initials}
-          </div>
-
-
-          <div className="user-info">
-
-            <div className="user-name">
-              {displayName}
+        {isClerkEnabled ? (
+          <div className="user-profile" style={{ cursor: 'default' }}>
+            <UserButton afterSignOutUrl="/login" />
+            <div className="user-info">
+              <div className="user-name">{displayName}</div>
+              <div className="user-role">{userRole}</div>
             </div>
-
-            <div className="user-role">
-              {userRole}
-            </div>
-
           </div>
-
-        </button>
-
+        ) : (
+          <button type="button" className="user-profile" onClick={() => navigate('/profile')}>
+            <div className="user-avatar">{initials}</div>
+            <div className="user-info">
+              <div className="user-name">{displayName}</div>
+              <div className="user-role">{userRole}</div>
+            </div>
+          </button>
+        )}
       </div>
-
     </header>
   );
 }

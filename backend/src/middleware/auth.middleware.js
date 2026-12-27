@@ -1,4 +1,6 @@
 import jwt from "jsonwebtoken";
+import { createClerkClient, verifyToken } from "@clerk/backend";
+import { db } from "../db.ts";
 
 export const ROLES = {
   ADMIN: "ADMIN",
@@ -22,7 +24,92 @@ export const normalizeRole = (role) => {
   return clean;
 };
 
-export const authenticate = (req, res, next) => {
+let clerkClient = null;
+const getClerkClient = () => {
+  if (!process.env.CLERK_SECRET_KEY) return null;
+  if (!clerkClient) {
+    clerkClient = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY });
+  }
+  return clerkClient;
+};
+
+const getAdminEmails = () =>
+  String(process.env.CLERK_ADMIN_EMAILS || "admin@inventory.com")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+
+const syncClerkUserToDatabase = async (claims) => {
+  const clerkUserId = claims.sub;
+  let email = claims.email || claims.primary_email || "";
+  let name = claims.name || "";
+  let clerkRole = claims.metadata?.role || claims.public_metadata?.role || "";
+  let phone = "";
+
+  const client = getClerkClient();
+  if (client && (!email || !name)) {
+    try {
+      const remoteUser = await client.users.getUser(clerkUserId);
+      const primaryEmailObj =
+        remoteUser.emailAddresses?.find((e) => e.id === remoteUser.primaryEmailAddressId) ||
+        remoteUser.emailAddresses?.[0];
+      email = email || primaryEmailObj?.emailAddress || "";
+      name =
+        name ||
+        remoteUser.fullName ||
+        [remoteUser.firstName, remoteUser.lastName].filter(Boolean).join(" ") ||
+        remoteUser.username ||
+        "";
+      clerkRole = clerkRole || remoteUser.publicMetadata?.role || "";
+      phone = remoteUser.phoneNumbers?.[0]?.phoneNumber || "";
+    } catch (err) {
+      console.warn("[auth.middleware] Failed to fetch Clerk user profile:", err?.message);
+    }
+  }
+
+  const normalizedEmail = email ? email.trim().toLowerCase() : `${clerkUserId}@clerk.local`;
+  const usernameFallback = `clerk_${clerkUserId}`;
+  const adminEmails = getAdminEmails();
+
+  let user = await db.orm.public.User.first({ email: normalizedEmail });
+  if (!user) {
+    const allUsers = await db.orm.public.User.all();
+    user =
+      allUsers.find(
+        (u) =>
+          u.email?.toLowerCase() === normalizedEmail ||
+          u.username === usernameFallback
+      ) || null;
+  }
+
+  if (!user) {
+    const assignedRole = clerkRole
+      ? normalizeRole(clerkRole)
+      : adminEmails.includes(normalizedEmail)
+        ? ROLES.ADMIN
+        : ROLES.WAREHOUSE_MANAGER;
+
+    user = await db.orm.public.User.create({
+      email: normalizedEmail,
+      username: usernameFallback,
+      name: name || normalizedEmail.split("@")[0],
+      phone,
+      passwordHash: "CLERK_MANAGED_USER",
+      role: assignedRole,
+    });
+  }
+
+  return {
+    userId: user.id,
+    clerkId: clerkUserId,
+    email: user.email,
+    name: user.name,
+    role: normalizeRole(user.role),
+    provider: "clerk",
+  };
+};
+
+export const authenticate = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
 
@@ -34,13 +121,35 @@ export const authenticate = (req, res, next) => {
 
     const token = authHeader.split(" ")[1];
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    // 1. Verify with Clerk when CLERK_SECRET_KEY is configured
+    if (process.env.CLERK_SECRET_KEY) {
+      try {
+        const claims = await verifyToken(token, {
+          secretKey: process.env.CLERK_SECRET_KEY,
+        });
 
+        if (claims?.sub) {
+          req.user = await syncClerkUserToDatabase(claims);
+          return next();
+        }
+      } catch {
+        // Fall through to local JWT verification for MobileApp / legacy tokens
+      }
+    }
+
+    // 2. Fallback: verify local JWT token
+    if (!process.env.JWT_SECRET) {
+      return res.status(401).json({
+        message: "Invalid or expired token",
+      });
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
     decoded.role = normalizeRole(decoded.role);
     req.user = decoded;
 
-    next();
-  } catch (error) {
+    return next();
+  } catch {
     return res.status(401).json({
       message: "Invalid or expired token",
     });

@@ -2,6 +2,7 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
+import SignUp from './pages/SignUp';
 import MainLayout from './layouts/MainLayout';
 import Dashboard from './pages/Dashboard';
 import Products from './pages/Products';
@@ -19,12 +20,13 @@ import Notifications from './pages/Notifications';
 import Settings from './pages/Settings';
 import Profile from './pages/Profile';
 
-function App() {
+function App({ clerkEnabled = false }) {
   return (
-    <AuthProvider>
+    <AuthProvider clerkEnabled={clerkEnabled}>
       <Router>
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/login/*" element={<Login />} />
+          <Route path="/sign-up/*" element={<SignUp />} />
           <Route
             path="/"
             element={

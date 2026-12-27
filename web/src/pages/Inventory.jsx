@@ -1,9 +1,10 @@
  import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, TrendingUp, TrendingDown, RefreshCw, Edit } from 'lucide-react';
+import { Plus, TrendingUp, TrendingDown, RefreshCw, Edit, Upload } from 'lucide-react';
 import { getInventory, getProducts, getRacks, getWarehouses } from '../services/api';
 import StatusBadge from '../components/StatusBadge';
 import StockOperationModal from '../components/StockOperationModal';
+import CsvImportModal from '../components/CsvImportModal';
 
 export default function Inventory() {
   const [inventory, setInventory] = useState([]);
@@ -15,6 +16,7 @@ export default function Inventory() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [isStockModalOpen, setIsStockModalOpen] = useState(false);
+  const [isCsvModalOpen, setIsCsvModalOpen] = useState(false);
   const [stockOperation, setStockOperation] = useState('in');
 
   useEffect(() => {
@@ -128,6 +130,10 @@ export default function Inventory() {
             <Edit size={18} />
             Adjust
           </button>
+          <button onClick={() => setIsCsvModalOpen(true)} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Upload size={18} />
+            Import CSV
+          </button>
         </div>
       </div>
 
@@ -182,6 +188,15 @@ export default function Inventory() {
         onClose={() => setIsStockModalOpen(false)}
         onSuccess={handleStockSuccess}
         initialOperation={stockOperation}
+      />
+      <CsvImportModal
+        isOpen={isCsvModalOpen}
+        mode="inventory"
+        products={products}
+        warehouses={warehouses}
+        racks={racks}
+        onClose={() => setIsCsvModalOpen(false)}
+        onSuccess={loadInventory}
       />
     </div>
   );

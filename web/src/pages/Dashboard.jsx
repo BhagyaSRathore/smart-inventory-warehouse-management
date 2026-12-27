@@ -1,32 +1,43 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertCircle,
   AlertTriangle,
   ArrowRight,
+  ArrowRightLeft,
+  Bell,
+  Boxes,
+  ChevronRight,
+  ClipboardList,
   Package,
+  PackageX,
+  ScanLine,
   ShoppingCart,
   Sparkles,
   TrendingUp,
+  Warehouse,
 } from 'lucide-react';
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
-  Cell,
-  Legend,
-  Line,
-  LineChart,
-  Pie,
-  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import StatCard from '../components/StatCard';
+import { useAuth } from '../context/AuthContext';
 import StatusBadge from '../components/StatusBadge';
-import { getDashboard, getInventory, getProducts, getWarehouses } from '../services/api';
+import {
+  getCategories,
+  getDashboard,
+  getInventory,
+  getNotifications,
+  getProducts,
+  getStockMovements,
+  getWarehouses,
+} from '../services/api';
 
 const defaultSummary = {
   totalProducts: 0,
@@ -39,10 +50,14 @@ const defaultSummary = {
 };
 
 export default function Dashboard() {
+  const { user } = useAuth();
   const [dashboard, setDashboard] = useState(defaultSummary);
   const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [inventory, setInventory] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
+  const [movements, setMovements] = useState([]);
+  const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -50,17 +65,31 @@ export default function Dashboard() {
     const loadDashboard = async () => {
       try {
         setLoading(true);
-        const [dashboardResponse, productsResponse, inventoryResponse, warehouseResponse] = await Promise.all([
+        const [
+          dashboardRes,
+          productsRes,
+          categoriesRes,
+          inventoryRes,
+          warehousesRes,
+          movementsRes,
+          notificationsRes,
+        ] = await Promise.all([
           getDashboard(),
           getProducts(),
+          getCategories().catch(() => []),
           getInventory(),
           getWarehouses(),
+          getStockMovements().catch(() => []),
+          getNotifications().catch(() => []),
         ]);
 
-        setDashboard(dashboardResponse?.summary || defaultSummary);
-        setProducts(productsResponse || []);
-        setInventory(inventoryResponse || []);
-        setWarehouses(warehouseResponse || []);
+        setDashboard(dashboardRes?.summary || defaultSummary);
+        setProducts(productsRes || []);
+        setCategories(categoriesRes || []);
+        setInventory(inventoryRes || []);
+        setWarehouses(warehousesRes || []);
+        setMovements(movementsRes || []);
+        setNotifications(notificationsRes || []);
         setError('');
       } catch (requestError) {
         setError(requestError.message || 'Unable to load dashboard data.');
@@ -72,82 +101,106 @@ export default function Dashboard() {
     loadDashboard();
   }, []);
 
-  const inventoryTotals = useMemo(() => {
+  const categoryMap = useMemo(
+    () => Object.fromEntries(categories.map((c) => [c.id, c.name])),
+    [categories],
+  );
+  const warehouseMap = useMemo(
+    () => Object.fromEntries(warehouses.map((w) => [w.id, w.name])),
+    [warehouses],
+  );
+
+  const enrichedProducts = useMemo(() => {
     return products.map((product) => {
-      const total = inventory
-        .filter((entry) => Number(entry.productId) === Number(product.id))
-        .reduce((sum, entry) => sum + Number(entry.quantity || 0), 0);
+      const entries = inventory.filter((e) => Number(e.productId) === Number(product.id));
+      const totalQuantity = entries.reduce((sum, e) => sum + Number(e.quantity || 0), 0);
+      const topEntry = [...entries].sort((a, b) => Number(b.quantity || 0) - Number(a.quantity || 0))[0];
 
       let status = 'in_stock';
-      if (total === 0) status = 'out_of_stock';
-      else if (product.reorderLevel !== undefined && total <= Number(product.reorderLevel)) status = 'low_stock';
+      if (totalQuantity === 0) status = 'out_of_stock';
+      else if (totalQuantity <= Number(product.reorderLevel || 0)) status = 'low_stock';
 
       return {
         ...product,
-        totalQuantity: total,
+        totalQuantity,
+        stockValue: totalQuantity * Number(product.price || 0),
+        categoryName: categoryMap[product.categoryId] || 'General',
+        primaryWarehouse: topEntry ? warehouseMap[topEntry.warehouseId] || 'Unassigned' : 'Unassigned',
         status,
       };
     });
-  }, [products, inventory]);
+  }, [products, inventory, categoryMap, warehouseMap]);
 
-  const topProducts = inventoryTotals.slice(0, 5);
-  const criticalItems = inventoryTotals.filter((product) => product.status === 'low_stock' || product.status === 'out_of_stock');
+  const totalInventoryValue = useMemo(
+    () => enrichedProducts.reduce((sum, p) => sum + p.stockValue, 0),
+    [enrichedProducts],
+  );
 
-  const warehouseData = warehouses.map((warehouse) => {
-    const totalStock = inventory
-      .filter((entry) => Number(entry.warehouseId) === Number(warehouse.id))
-      .reduce((sum, entry) => sum + Number(entry.quantity || 0), 0);
+  const criticalItems = useMemo(
+    () => enrichedProducts.filter((p) => p.status === 'low_stock' || p.status === 'out_of_stock'),
+    [enrichedProducts],
+  );
 
-    return {
-      name: warehouse.name,
-      stock: totalStock,
-      capacity: Math.max(totalStock + 25, 100),
-    };
-  });
+  const highestStockProduct = useMemo(
+    () => [...enrichedProducts].sort((a, b) => b.totalQuantity - a.totalQuantity)[0] || null,
+    [enrichedProducts],
+  );
 
-  const stockStatusData = [
-    { 
-      name: 'In Stock', 
-      value: inventoryTotals.filter((product) => product.status === 'in_stock').length, 
-      color: '#10b981',
-      icon: '✓'
-    },
-    { 
-      name: 'Low Stock', 
-      value: inventoryTotals.filter((product) => product.status === 'low_stock').length, 
-      color: '#dc2626',
-      icon: '⚠️'
-    },
-    { 
-      name: 'Out of Stock', 
-      value: inventoryTotals.filter((product) => product.status === 'out_of_stock').length, 
-      color: '#991b1b',
-      icon: '✖'
-    },
-  ];
+  const lowStockRate = enrichedProducts.length
+    ? Math.round((criticalItems.length / enrichedProducts.length) * 100)
+    : 0;
 
-  const totalProducts = stockStatusData.reduce((sum, item) => sum + item.value, 0);
+  const movementTrend = useMemo(() => {
+    const grouped = new Map();
+    movements.forEach((m) => {
+      const dateObj = new Date(m.createdAt || Date.now());
+      if (Number.isNaN(dateObj.getTime())) return;
+      const key = dateObj.toISOString().slice(0, 10);
+      const label = dateObj.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+      const prev = grouped.get(key) || { key, date: label, stockIn: 0, stockOut: 0 };
+      if (String(m.type).toUpperCase() === 'IN') prev.stockIn += Number(m.quantity || 0);
+      else prev.stockOut += Number(m.quantity || 0);
+      grouped.set(key, prev);
+    });
+    return Array.from(grouped.values())
+      .sort((a, b) => a.key.localeCompare(b.key))
+      .slice(-8);
+  }, [movements]);
 
-  const chartSales = [
-    { date: 'Mon', sales: 7800 },
-    { date: 'Tue', sales: 9000 },
-    { date: 'Wed', sales: 8700 },
-    { date: 'Thu', sales: 10500 },
-    { date: 'Fri', sales: 11800 },
-    { date: 'Sat', sales: 12300 },
-    { date: 'Sun', sales: 9800 },
-  ];
+  const warehouseChartData = useMemo(
+    () =>
+      warehouses.map((w) => {
+        const stock = inventory
+          .filter((e) => Number(e.warehouseId) === Number(w.id))
+          .reduce((sum, e) => sum + Number(e.quantity || 0), 0);
+        return {
+          name: w.name.replace(/ Warehouse| Fulfillment Center| Logistics Park| Depot/gi, ''),
+          stock,
+        };
+      }),
+    [warehouses, inventory],
+  );
+
+  const unreadAlerts = notifications.filter((n) => !n.read).slice(0, 2);
+  const managerName = user?.name || user?.username || 'Warehouse Manager';
+  const managerRole = String(user?.role || 'WAREHOUSE_MANAGER').replace(/_/g, ' ');
+  const managerInitials = managerName.charAt(0).toUpperCase();
 
   if (loading) {
-    return <div className="card"><div className="empty-state"><div className="empty-state-title">Loading dashboard…</div></div></div>;
+    return (
+      <div className="card">
+        <div className="empty-state">
+          <div className="empty-state-title">Loading dashboard analytics…</div>
+        </div>
+      </div>
+    );
   }
 
   if (error) {
     return (
       <div className="card">
         <div className="empty-state">
-          <div className="empty-state-icon">⚠️</div>
-          <div className="empty-state-title">Unable to load dashboard.</div>
+          <div className="empty-state-title">Unable to load dashboard</div>
           <div className="empty-state-description">{error}</div>
         </div>
       </div>
@@ -155,296 +208,520 @@ export default function Dashboard() {
   }
 
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Inventory Overview</h1>
-          <p className="page-subtitle">Monitor stock levels, warehouse performance, and inventory intelligence</p>
-        </div>
-      </div>
-
-      <div className="stats-grid">
-        <StatCard title="Total Products" value={dashboard.totalProducts || inventoryTotals.length} icon={Package} color="primary" period="Active catalog" />
-        <StatCard title="Total Stock Units" value={(dashboard.totalStock || 0).toLocaleString()} icon={TrendingUp} color="success" trend="up" trendValue="Live" period="Current inventory" />
-        <StatCard title="Low Stock" value={dashboard.lowStockCount || criticalItems.filter((item) => item.status === 'low_stock').length} icon={AlertTriangle} color="warning" period="Needs attention" />
-        <StatCard title="Out of Stock" value={dashboard.outOfStockCount || criticalItems.filter((item) => item.status === 'out_of_stock').length} icon={AlertCircle} color="danger" period="Requires action" />
-        <StatCard title="Pending Orders" value={dashboard.pendingOrders || 0} icon={ShoppingCart} color="info" period="Open orders" />
-        <StatCard title="Total Orders" value={dashboard.totalOrders || 0} icon={TrendingUp} color="success" period="All records" />
-      </div>
-
-      <div className="grid grid-2" style={{ marginBottom: 'var(--space-6)' }}>
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">Sales Overview</h3>
-            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>Current week</span>
-          </div>
-          <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={chartSales}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-primary)" />
-              <XAxis dataKey="date" stroke="var(--text-tertiary)" style={{ fontSize: 'var(--text-xs)' }} />
-              <YAxis stroke="var(--text-tertiary)" style={{ fontSize: 'var(--text-xs)' }} />
-              <Tooltip contentStyle={{ backgroundColor: 'var(--bg-primary)', border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-md)', fontSize: 'var(--text-sm)' }} />
-              <Legend wrapperStyle={{ fontSize: 'var(--text-sm)' }} />
-              <Line type="monotone" dataKey="sales" stroke="var(--primary-600)" strokeWidth={2} name="Sales (units)" />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">Inventory by Warehouse</h3>
-            <Link to="/warehouses" className="link" style={{ fontSize: 'var(--text-sm)' }}>View all</Link>
-          </div>
-          <ResponsiveContainer width="100%" height={280}>
-            <BarChart data={warehouseData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-primary)" />
-              <XAxis dataKey="name" stroke="var(--text-tertiary)" style={{ fontSize: 'var(--text-xs)' }} />
-              <YAxis stroke="var(--text-tertiary)" style={{ fontSize: 'var(--text-xs)' }} />
-              <Tooltip contentStyle={{ backgroundColor: 'var(--bg-primary)', border: '1px solid var(--border-primary)', borderRadius: 'var(--radius-md)', fontSize: 'var(--text-sm)' }} />
-              <Legend wrapperStyle={{ fontSize: 'var(--text-sm)' }} />
-              <Bar dataKey="stock" fill="var(--primary-500)" name="Stock" />
-              <Bar dataKey="capacity" fill="var(--gray-300)" name="Capacity" />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      <div className="grid grid-2" style={{ marginBottom: 'var(--space-6)' }}>
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">Top Products</h3>
-            <Link to="/products" className="link" style={{ fontSize: 'var(--text-sm)' }}>View all <ArrowRight size={14} style={{ display: 'inline', verticalAlign: 'middle' }} /></Link>
-          </div>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Product</th>
-                <th>Stock</th>
-                <th>Price</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {topProducts.length ? topProducts.map((product) => (
-                <tr key={product.id}>
-                  <td><Link to={`/products/${product.id}`} className="link" style={{ fontWeight: 'var(--font-semibold)' }}>{product.name}</Link></td>
-                  <td>{product.totalQuantity} units</td>
-                  <td>₹{Number(product.price || 0).toFixed(2)}</td>
-                  <td><StatusBadge status={product.status} /></td>
-                </tr>
-              )) : (
-                <tr><td colSpan="4" className="empty-state">No products available.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="card">
-          <div className="card-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-              <Sparkles size={20} style={{ color: 'var(--warning-600)' }} />
-              <h3 className="card-title">Inventory Insights</h3>
-            </div>
-            <Link to="/ai-assistant" className="btn btn-sm btn-secondary">Ask AI</Link>
-          </div>
-          <ul className="insights-list">
-            <li className="insight-item">{criticalItems.length} items currently need attention based on current inventory and reorder levels.</li>
-            <li className="insight-item">{warehouses.length} active warehouses are currently being monitored for stock movement.</li>
-            <li className="insight-item">{dashboard.totalProducts || inventoryTotals.length} products are represented across the live backend catalog.</li>
-          </ul>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">Stock Status Distribution</h3>
-            <p style={{ fontSize: '13px', color: '#6b7280', marginTop: '4px' }}>
-              Overview of inventory health across {totalProducts} products
-            </p>
-          </div>
-        </div>
-        
-        <div style={{ 
-          display: 'grid', 
-          gridTemplateColumns: '400px 1fr', 
-          gap: '40px', 
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+      {/* Main 2-Column Enterprise Layout matching reference image */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) 310px',
+          gap: '20px',
           alignItems: 'start',
-          padding: '20px 0'
-        }}>
-          {/* Pie Chart */}
-          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-            <ResponsiveContainer width="100%" height={350}>
-              <PieChart>
-                <Pie 
-                  data={stockStatusData} 
-                  cx="50%" 
-                  cy="50%" 
-                  labelLine={false}
-                  label={({ percent }) => `${(percent * 100).toFixed(1)}%`}
-                  outerRadius={110}
-                  innerRadius={70}
-                  dataKey="value"
-                  paddingAngle={3}
-                >
-                  {stockStatusData.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} stroke="#ffffff" strokeWidth={3} />
-                  ))}
-                </Pie>
-                <Tooltip 
-                  contentStyle={{ 
-                    backgroundColor: '#ffffff', 
-                    border: '1px solid #e5e7eb', 
-                    borderRadius: '8px', 
-                    fontSize: '14px',
-                    boxShadow: '0 4px 6px rgba(0, 0, 0, 0.1)',
-                    padding: '12px'
-                  }}
-                  formatter={(value, name) => [
-                    `${value} products (${((value / totalProducts) * 100).toFixed(1)}%)`,
-                    name
-                  ]}
-                />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-
-          {/* Legend and Stats */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {stockStatusData.map((item) => {
-              const percentage = totalProducts > 0 ? ((item.value / totalProducts) * 100).toFixed(1) : 0;
-              
-              return (
-                <div 
-                  key={item.name}
-                  style={{
-                    padding: '20px',
-                    borderRadius: '12px',
-                    border: `2px solid ${item.color}`,
-                    backgroundColor: `${item.color}15`,
-                    transition: 'all 0.2s ease',
-                    cursor: 'pointer',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.transform = 'translateY(-2px)';
-                    e.currentTarget.style.boxShadow = '0 8px 16px rgba(0, 0, 0, 0.1)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.transform = 'translateY(0)';
-                    e.currentTarget.style.boxShadow = 'none';
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                    {/* Icon */}
-                    <div style={{
-                      minWidth: '48px',
-                      height: '48px',
-                      borderRadius: '12px',
-                      backgroundColor: item.color,
+        }}
+        className="dashboard-grid"
+      >
+        {/* LEFT / CENTER COLUMN */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', minWidth: 0 }}>
+          {/* Stock Overview Strip */}
+          <div
+            className="card"
+            style={{
+              padding: '18px 20px',
+              margin: 0,
+              borderRadius: '16px',
+              border: '1px solid #e2eaf4',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, color: '#172554' }}>
+                Stock Overview
+              </h3>
+              <Link to="/inventory" style={{ fontSize: '12.5px', fontWeight: 600, color: '#2563eb', textDecoration: 'none' }}>
+                Open Inventory →
+              </Link>
+            </div>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
+                gap: '12px',
+              }}
+            >
+              {[
+                { label: 'Total Stock', value: `${(dashboard.totalStock || 0).toLocaleString()} pcs`, icon: Boxes, bg: '#eff6ff', color: '#2563eb' },
+                { label: 'Low Stock Items', value: `${dashboard.lowStockCount || 0} SKUs`, icon: AlertTriangle, bg: '#fffbeb', color: '#d97706' },
+                { label: 'Out of Stock', value: `${dashboard.outOfStockCount || 0} SKUs`, icon: PackageX, bg: '#fef2f2', color: '#ef4444' },
+                { label: 'Pending Orders', value: `${dashboard.pendingOrders || 0} Orders`, icon: ShoppingCart, bg: '#f0fdf4', color: '#16a34a' },
+                { label: 'Products', value: `${dashboard.totalProducts || enrichedProducts.length} Items`, icon: Package, bg: '#eff6ff', color: '#3b82f6' },
+                { label: 'Warehouses', value: `${dashboard.totalWarehouses || warehouses.length} Hubs`, icon: Warehouse, bg: '#f1f5f9', color: '#172554' },
+              ].map((stat) => {
+                const Icon = stat.icon;
+                return (
+                  <div
+                    key={stat.label}
+                    style={{
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '22px',
-                      color: '#ffffff',
-                      fontWeight: 'bold',
-                      flexShrink: 0,
-                    }}>
-                      {item.icon}
+                      gap: '11px',
+                      padding: '12px 14px',
+                      borderRadius: '12px',
+                      background: stat.bg,
+                      border: '1px solid #e2eaf4',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: '36px',
+                        height: '36px',
+                        borderRadius: '10px',
+                        background: '#ffffff',
+                        color: stat.color,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexShrink: 0,
+                        boxShadow: '0 2px 6px rgba(23,37,84,0.06)',
+                      }}
+                    >
+                      <Icon size={18} />
                     </div>
-                    
-                    {/* Content */}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ 
-                        fontSize: '15px', 
-                        fontWeight: '700', 
-                        color: '#111827',
-                        marginBottom: '4px'
-                      }}>
-                        {item.name}
-                      </div>
-                      <div style={{ 
-                        fontSize: '12px', 
-                        color: '#6b7280',
-                        marginBottom: '12px'
-                      }}>
-                        {item.name === 'In Stock' && 'Healthy inventory levels'}
-                        {item.name === 'Low Stock' && 'Needs reordering soon'}
-                        {item.name === 'Out of Stock' && 'Immediate action required'}
-                      </div>
-                      
-                      {/* Count and Percentage */}
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '10px' }}>
-                        <span style={{ 
-                          fontSize: '28px', 
-                          fontWeight: '700', 
-                          color: item.color,
-                          lineHeight: 1
-                        }}>
-                          {item.value}
-                        </span>
-                        <span style={{ 
-                          fontSize: '15px', 
-                          fontWeight: '600', 
-                          color: '#6b7280' 
-                        }}>
-                          ({percentage}%)
-                        </span>
-                      </div>
-
-                      {/* Progress Bar */}
-                      <div style={{ 
-                        height: '6px',
-                        backgroundColor: '#e5e7eb',
-                        borderRadius: '3px',
-                        overflow: 'hidden'
-                      }}>
-                        <div style={{
-                          height: '100%',
-                          width: `${percentage}%`,
-                          backgroundColor: item.color,
-                          borderRadius: '3px',
-                          transition: 'width 0.5s ease-in-out'
-                        }}></div>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>{stat.label}</div>
+                      <div style={{ fontSize: '15px', fontWeight: 700, color: '#172554', whiteSpace: 'nowrap' }}>
+                        {stat.value}
                       </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
+          </div>
 
-            {/* Summary */}
-            <div style={{
-              padding: '16px 20px',
-              borderRadius: '10px',
-              backgroundColor: '#f9fafb',
-              border: '1px solid #e5e7eb',
-              marginTop: '4px'
-            }}>
-              <div style={{ 
-                display: 'flex', 
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                fontSize: '14px'
-              }}>
-                <div>
-                  <span style={{ color: '#6b7280' }}>Total Products: </span>
-                  <span style={{ fontWeight: '700', color: '#111827' }}>{totalProducts}</span>
+          {/* Inventory Analytics Card (Trend Chart + Value Callout) */}
+          <div
+            className="card"
+            style={{
+              padding: '20px',
+              margin: 0,
+              borderRadius: '16px',
+              border: '1px solid #e2eaf4',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, color: '#172554' }}>
+                  Inventory Analytics
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: '#64748b' }}>
+                  Stock In vs Stock Out trend from live warehouse movements
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: '14px', fontSize: '12px', fontWeight: 600 }}>
+                <span style={{ color: '#2563eb' }}>● Stock In</span>
+                <span style={{ color: '#f59e0b' }}>● Stock Out</span>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 200px', gap: '20px', alignItems: 'center' }} className="analytics-inner">
+              <div style={{ width: '100%', height: 220 }}>
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={movementTrend}>
+                    <defs>
+                      <linearGradient id="stockInGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#2563eb" stopOpacity={0.22} />
+                        <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id="stockOutGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.22} />
+                        <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2eaf4" />
+                    <XAxis dataKey="date" stroke="#64748b" style={{ fontSize: '11px' }} />
+                    <YAxis stroke="#64748b" style={{ fontSize: '11px' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#ffffff',
+                        border: '1px solid #e2eaf4',
+                        borderRadius: '10px',
+                        fontSize: '12.5px',
+                      }}
+                    />
+                    <Area type="monotone" dataKey="stockIn" name="Stock In" stroke="#2563eb" strokeWidth={2.5} fill="url(#stockInGrad)" />
+                    <Area type="monotone" dataKey="stockOut" name="Stock Out" stroke="#f59e0b" strokeWidth={2.5} fill="url(#stockOutGrad)" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ padding: '14px', borderRadius: '12px', background: '#f3f7fc', border: '1px solid #e2eaf4' }}>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600 }}>Total Inventory Value</div>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: '#172554', marginTop: '4px' }}>
+                    ₹{totalInventoryValue.toLocaleString('en-IN')}
+                  </div>
                 </div>
-                <div>
-                  <span style={{ color: '#6b7280' }}>Overall Health: </span>
-                  {stockStatusData[0].value > totalProducts * 0.7 ? (
-                    <span style={{ color: '#10b981', fontWeight: '700' }}>✓ Good</span>
-                  ) : stockStatusData[1].value + stockStatusData[2].value > totalProducts * 0.5 ? (
-                    <span style={{ color: '#dc2626', fontWeight: '700' }}>⚠ Critical</span>
-                  ) : (
-                    <span style={{ color: '#f59e0b', fontWeight: '700' }}>⚠ Needs Attention</span>
-                  )}
+                <div style={{ padding: '14px', borderRadius: '12px', background: lowStockRate > 25 ? '#fef2f2' : '#f0fdf4', border: '1px solid #e2eaf4' }}>
+                  <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 600 }}>Low / Out-of-Stock Rate</div>
+                  <div style={{ fontSize: '20px', fontWeight: 800, color: lowStockRate > 25 ? '#ef4444' : '#16a34a', marginTop: '4px' }}>
+                    {lowStockRate}%
+                  </div>
                 </div>
               </div>
             </div>
           </div>
+
+          {/* Inventory Report Table */}
+          <div
+            className="card"
+            style={{
+              padding: '20px',
+              margin: 0,
+              borderRadius: '16px',
+              border: '1px solid #e2eaf4',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, color: '#172554' }}>
+                Inventory Report
+              </h3>
+              <Link to="/products" style={{ fontSize: '12.5px', fontWeight: 600, color: '#2563eb', textDecoration: 'none' }}>
+                See All <ArrowRight size={13} style={{ display: 'inline', verticalAlign: 'middle' }} />
+              </Link>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Category</th>
+                    <th>Primary Warehouse</th>
+                    <th>Stock</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {enrichedProducts.slice(0, 6).map((product) => (
+                    <tr key={product.id}>
+                      <td>
+                        <Link to={`/products/${product.id}`} className="link" style={{ fontWeight: 600, color: '#172554' }}>
+                          {product.name}
+                        </Link>
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>{product.sku}</div>
+                      </td>
+                      <td style={{ color: '#475569' }}>{product.categoryName}</td>
+                      <td style={{ color: '#475569' }}>{product.primaryWarehouse}</td>
+                      <td><strong>{product.totalQuantity}</strong> pcs</td>
+                      <td><StatusBadge status={product.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Warehouse Performance Chart */}
+          <div
+            className="card"
+            style={{
+              padding: '20px',
+              margin: 0,
+              borderRadius: '16px',
+              border: '1px solid #e2eaf4',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, color: '#172554' }}>
+                Warehouse Stock Distribution
+              </h3>
+              <Link to="/warehouses" style={{ fontSize: '12.5px', fontWeight: 600, color: '#2563eb', textDecoration: 'none' }}>
+                View Hubs →
+              </Link>
+            </div>
+            <div style={{ width: '100%', height: 220 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={warehouseChartData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2eaf4" />
+                  <XAxis dataKey="name" stroke="#64748b" style={{ fontSize: '11.5px' }} />
+                  <YAxis stroke="#64748b" style={{ fontSize: '11.5px' }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#ffffff',
+                      border: '1px solid #e2eaf4',
+                      borderRadius: '10px',
+                      fontSize: '12.5px',
+                    }}
+                  />
+                  <Bar dataKey="stock" name="Units" fill="#2563eb" radius={[8, 8, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT PANEL (Manager Profile + Notifications + Highlights) */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {/* Manager Profile Card */}
+          <div
+            className="card"
+            style={{
+              padding: '20px',
+              margin: 0,
+              borderRadius: '16px',
+              border: '1px solid #e2eaf4',
+              textAlign: 'center',
+            }}
+          >
+            <div
+              style={{
+                width: '62px',
+                height: '62px',
+                borderRadius: '16px',
+                background: 'linear-gradient(135deg, #2563eb, #3b82f6)',
+                color: '#ffffff',
+                fontSize: '24px',
+                fontWeight: 700,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 12px',
+                overflow: 'hidden',
+                boxShadow: '0 8px 18px rgba(37, 99, 235, 0.22)',
+              }}
+            >
+              {user?.imageUrl ? (
+                <img src={user.imageUrl} alt={managerName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              ) : (
+                managerInitials
+              )}
+            </div>
+            <div style={{ fontSize: '12px', color: '#64748b' }}>Hi, welcome back</div>
+            <h3 style={{ margin: '2px 0 2px', fontSize: '16px', fontWeight: 700, color: '#172554' }}>{managerName}</h3>
+            <div style={{ fontSize: '12px', color: '#2563eb', fontWeight: 600, marginBottom: '14px' }}>{managerRole}</div>
+            <Link
+              to="/profile"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '7px 14px',
+                borderRadius: '999px',
+                background: '#eaf2fc',
+                color: '#2563eb',
+                fontSize: '12.5px',
+                fontWeight: 600,
+                textDecoration: 'none',
+              }}
+            >
+              Manage Profile <ChevronRight size={14} />
+            </Link>
+          </div>
+
+          {/* Notifications / Auto-Reorder Alert Card */}
+          <div
+            className="card"
+            style={{
+              padding: '18px',
+              margin: 0,
+              borderRadius: '16px',
+              border: '1px solid #e2eaf4',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h4 style={{ margin: 0, fontSize: '14.5px', fontWeight: 700, color: '#172554', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Bell size={15} color="#2563eb" /> Notifications
+              </h4>
+              <Link to="/notifications" style={{ fontSize: '11.5px', fontWeight: 600, color: '#2563eb', textDecoration: 'none' }}>
+                View all
+              </Link>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {unreadAlerts.length ? (
+                unreadAlerts.map((alert) => (
+                  <div
+                    key={alert.id}
+                    style={{
+                      padding: '12px',
+                      borderRadius: '12px',
+                      background: '#f8fbff',
+                      border: '1px solid #e2eaf4',
+                    }}
+                  >
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#ef4444', textTransform: 'uppercase', marginBottom: '3px' }}>
+                      {String(alert.type || 'ALERT').replace(/_/g, ' ')}
+                    </div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#172554', marginBottom: '4px' }}>
+                      {alert.title}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: '#64748b', marginBottom: '8px', lineHeight: 1.4 }}>
+                      {alert.message}
+                    </div>
+                    <Link
+                      to="/restock"
+                      style={{
+                        display: 'inline-block',
+                        padding: '5px 12px',
+                        borderRadius: '8px',
+                        background: '#16a34a',
+                        color: '#ffffff',
+                        fontSize: '11.5px',
+                        fontWeight: 600,
+                        textDecoration: 'none',
+                      }}
+                    >
+                      Review Restock
+                    </Link>
+                  </div>
+                ))
+              ) : (
+                <div style={{ fontSize: '12.5px', color: '#64748b', padding: '8px 0' }}>
+                  All caught up — no unread alerts.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Attention / Highest Stock Highlights Card */}
+          <div
+            className="card"
+            style={{
+              padding: '18px',
+              margin: 0,
+              borderRadius: '16px',
+              border: '1px solid #e2eaf4',
+            }}
+          >
+            <h4 style={{ margin: '0 0 12px', fontSize: '14.5px', fontWeight: 700, color: '#172554' }}>
+              Stock Highlights
+            </h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              {criticalItems.slice(0, 2).map((item) => (
+                <Link
+                  key={item.id}
+                  to={`/products/${item.id}`}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: '#fef2f2',
+                    border: '1px solid #fee2e2',
+                    textDecoration: 'none',
+                    color: '#172554',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '12.5px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {item.name}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#64748b' }}>{item.primaryWarehouse}</div>
+                  </div>
+                  <span style={{ fontSize: '11px', fontWeight: 700, color: '#ef4444', background: '#ffffff', padding: '3px 8px', borderRadius: '999px' }}>
+                    {item.totalQuantity} pcs
+                  </span>
+                </Link>
+              ))}
+              {highestStockProduct && (
+                <Link
+                  to={`/products/${highestStockProduct.id}`}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    background: '#eff6ff',
+                    border: '1px solid #dbeafe',
+                    textDecoration: 'none',
+                    color: '#172554',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#2563eb', textTransform: 'uppercase' }}>
+                      Highest Stock
+                    </div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {highestStockProduct.name}
+                    </div>
+                  </div>
+                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#2563eb' }}>
+                    {highestStockProduct.totalQuantity} pcs
+                  </span>
+                </Link>
+              )}
+            </div>
+          </div>
         </div>
       </div>
+
+      {/* Bottom Capability Quick-Link Strip (matching reference image) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+          gap: '14px',
+        }}
+      >
+        {[
+          { to: '/inventory', icon: ScanLine, title: 'Quick Stock Ops', desc: 'Stock in, out, transfer & adjust inventory.' },
+          { to: '/restock', icon: AlertTriangle, title: 'Restock Alerts', desc: 'Spot low & out-of-stock SKUs early.' },
+          { to: '/predictions', icon: TrendingUp, title: 'Demand Forecasts', desc: 'Review upcoming stock requirements.' },
+          { to: '/stock-movements', icon: ArrowRightLeft, title: 'Movement History', desc: 'Audit every inward & outward transfer.' },
+          { to: '/ai-assistant', icon: Sparkles, title: 'AI Assistant', desc: 'Ask live questions about your warehouses.' },
+        ].map((tile) => {
+          const Icon = tile.icon;
+          return (
+            <Link
+              key={tile.title}
+              to={tile.to}
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: '12px',
+                padding: '14px 16px',
+                borderRadius: '14px',
+                background: '#ffffff',
+                border: '1px solid #e2eaf4',
+                textDecoration: 'none',
+                color: '#172554',
+                boxShadow: '0 2px 6px rgba(23,37,84,0.03)',
+              }}
+            >
+              <div
+                style={{
+                  width: '36px',
+                  height: '36px',
+                  borderRadius: '10px',
+                  background: '#eaf2fc',
+                  color: '#2563eb',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <Icon size={17} />
+              </div>
+              <div>
+                <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '2px' }}>{tile.title}</div>
+                <div style={{ fontSize: '11.5px', color: '#64748b', lineHeight: 1.4 }}>{tile.desc}</div>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+
+      <style>{`
+        @media (max-width: 1200px) {
+          .dashboard-grid {
+            grid-template-columns: 1fr !important;
+          }
+        }
+        @media (max-width: 720px) {
+          .analytics-inner {
+            grid-template-columns: 1fr !important;
+          }
+        }
+      `}</style>
     </div>
   );
 }

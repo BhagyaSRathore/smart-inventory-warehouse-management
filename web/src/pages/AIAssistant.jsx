@@ -88,9 +88,10 @@ export default function AIAssistant() {
                     maxWidth: '85%',
                     padding: '12px 16px',
                     borderRadius: '12px',
-                    backgroundColor: message.role === 'user' ? '#4f46e5' : 'white',
-                    color: message.role === 'user' ? 'white' : '#1f2937',
-                    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.1)',
+                    backgroundColor: message.role === 'user' ? '#2563eb' : '#ffffff',
+                    color: message.role === 'user' ? '#ffffff' : '#172554',
+                    boxShadow: '0 2px 6px rgba(23, 37, 84, 0.06)',
+                    border: message.role === 'user' ? 'none' : '1px solid #e2eaf4',
                     whiteSpace: 'pre-wrap',
                     lineHeight: '1.6',
                     fontSize: '14px'

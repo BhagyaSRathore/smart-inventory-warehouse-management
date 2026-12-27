@@ -1,450 +1,622 @@
-import { useEffect, useState } from 'react';
-import { 
-  AlertTriangle, 
-  PackageX, 
-  ShoppingCart, 
-  CheckCircle, 
-  Info, 
-  AlertCircle,
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Bell,
+  CheckCheck,
+  CheckCircle2,
   Clock,
-  Trash2
+  Info,
+  PackageX,
+  RefreshCw,
+  Search,
+  ShoppingCart,
+  Trash2,
 } from 'lucide-react';
-import { getNotifications, markAllNotificationsAsRead, markNotificationAsRead, deleteNotification } from '../services/api';
+import {
+  deleteNotification,
+  getNotifications,
+  markAllNotificationsAsRead,
+  markNotificationAsRead,
+} from '../services/api';
+
+const emitNotificationsUpdated = () => {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('notifications:updated'));
+  }
+};
+
+const categorizeNotification = (notification) => {
+  const type = String(notification.type || 'SYSTEM').toUpperCase();
+  const title = String(notification.title || '').toLowerCase();
+
+  if (
+    type.includes('OUT_OF_STOCK') ||
+    type.includes('LOW_STOCK') ||
+    type.includes('INVENTORY') ||
+    title.includes('stock')
+  ) {
+    return 'inventory';
+  }
+  if (type.includes('ORDER') || title.includes('order')) {
+    return 'order';
+  }
+  return 'system';
+};
+
+const getNotificationMeta = (notification) => {
+  const type = String(notification.type || 'SYSTEM').toUpperCase();
+  const title = String(notification.title || '').toLowerCase();
+  const severity = String(notification.severity || '').toLowerCase();
+
+  if (type.includes('OUT_OF_STOCK') || title.includes('out of stock') || severity === 'critical') {
+    return {
+      icon: PackageX,
+      accent: '#dc2626',
+      tint: '#fef2f2',
+      badgeBg: '#fee2e2',
+      badgeColor: '#991b1b',
+      label: 'Out of Stock',
+      actionLabel: 'View Restock Alerts',
+      actionPath: '/restock',
+      priority: 3,
+    };
+  }
+
+  if (type.includes('LOW_STOCK') || title.includes('low stock') || title.includes('critical stock') || severity === 'warning') {
+    return {
+      icon: AlertTriangle,
+      accent: '#d97706',
+      tint: '#fffbeb',
+      badgeBg: '#fef3c7',
+      badgeColor: '#92400e',
+      label: 'Low Stock Alert',
+      actionLabel: 'Manage Inventory',
+      actionPath: '/inventory',
+      priority: 2,
+    };
+  }
+
+  if (type.includes('ORDER')) {
+    const isCompleted = title.includes('completed') || title.includes('approved') || severity === 'success';
+    return {
+      icon: isCompleted ? CheckCircle2 : ShoppingCart,
+      accent: isCompleted ? '#16a34a' : '#2563eb',
+      tint: isCompleted ? '#f0fdf4' : '#eff6ff',
+      badgeBg: isCompleted ? '#dcfce7' : '#dbeafe',
+      badgeColor: isCompleted ? '#15803d' : '#1d4ed8',
+      label: isCompleted ? 'Order Completed' : 'Order Activity',
+      actionLabel: 'View Orders',
+      actionPath: '/orders',
+      priority: 1,
+    };
+  }
+
+  return {
+    icon: Info,
+    accent: '#4f46e5',
+    tint: '#eef2ff',
+    badgeBg: '#f3f4f6',
+    badgeColor: '#374151',
+    label: 'System Update',
+    actionLabel: 'Open Dashboard',
+    actionPath: '/dashboard',
+    priority: 0,
+  };
+};
+
+const formatTimeAgo = (date) => {
+  if (!date) return 'Recently';
+  const now = new Date();
+  const target = new Date(date);
+  if (Number.isNaN(target.getTime())) return 'Recently';
+  const diffSec = Math.floor((now - target) / 1000);
+
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  if (diffSec < 604800) return `${Math.floor(diffSec / 86400)}d ago`;
+  return target.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+};
 
 export default function Notifications() {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState('all'); // all, unread, inventory, order, system
+  const [filter, setFilter] = useState('all');
+  const [searchTerm, setSearchTerm] = useState('');
 
-  const loadNotifications = async () => {
+  const loadNotifications = useCallback(async (isRefresh = false) => {
     try {
-      setLoading(true);
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
       const response = await getNotifications();
-      setNotifications(response || []);
+      const sorted = [...(response || [])].sort(
+        (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0),
+      );
+      setNotifications(sorted);
       setError('');
     } catch (requestError) {
       setError(requestError.message || 'Unable to load notifications.');
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadNotifications();
-  }, []);
+  }, [loadNotifications]);
 
   const handleMarkRead = async (id) => {
     try {
+      setBusyId(id);
       await markNotificationAsRead(id);
-      await loadNotifications();
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      emitNotificationsUpdated();
     } catch (requestError) {
       setError(requestError.message || 'Unable to update notification.');
+    } finally {
+      setBusyId(null);
     }
   };
 
   const handleMarkAllRead = async () => {
     try {
+      setRefreshing(true);
       await markAllNotificationsAsRead();
-      await loadNotifications();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      emitNotificationsUpdated();
     } catch (requestError) {
       setError(requestError.message || 'Unable to mark notifications as read.');
+    } finally {
+      setRefreshing(false);
     }
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Are you sure you want to delete this notification?')) return;
-    
     try {
+      setBusyId(id);
       await deleteNotification(id);
-      await loadNotifications();
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      emitNotificationsUpdated();
     } catch (requestError) {
       setError(requestError.message || 'Unable to delete notification.');
+    } finally {
+      setBusyId(null);
     }
   };
 
-  // Get notification icon and color based on type and severity
-  const getNotificationStyle = (notification) => {
-    const type = notification.type?.toUpperCase() || 'SYSTEM';
-    const severity = notification.severity?.toLowerCase() || 'info';
-
-    // Inventory notifications
-    if (type.includes('INVENTORY')) {
-      if (severity === 'error' || notification.title?.toLowerCase().includes('out of stock')) {
-        return {
-          icon: PackageX,
-          bgColor: '#fef2f2',
-          borderColor: '#dc2626',
-          iconColor: '#dc2626',
-          label: 'Out of Stock',
-          labelColor: '#991b1b',
-        };
-      }
-      if (severity === 'warning' || notification.title?.toLowerCase().includes('low stock')) {
-        return {
-          icon: AlertTriangle,
-          bgColor: '#fef2f2',
-          borderColor: '#dc2626',
-          iconColor: '#dc2626',
-          label: 'Low Stock Alert',
-          labelColor: '#991b1b',
-        };
-      }
-      return {
-        icon: Info,
-        bgColor: '#eff6ff',
-        borderColor: '#3b82f6',
-        iconColor: '#3b82f6',
-        label: 'Inventory Update',
-        labelColor: '#1e40af',
-      };
+  const handleClearRead = async () => {
+    const readItems = notifications.filter((n) => n.read);
+    if (!readItems.length) return;
+    try {
+      setRefreshing(true);
+      await Promise.all(readItems.map((item) => deleteNotification(item.id)));
+      setNotifications((prev) => prev.filter((n) => !n.read));
+      emitNotificationsUpdated();
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to clear read notifications.');
+    } finally {
+      setRefreshing(false);
     }
-
-    // Order notifications
-    if (type.includes('ORDER')) {
-      if (severity === 'success' || notification.title?.toLowerCase().includes('approved') || notification.title?.toLowerCase().includes('completed')) {
-        return {
-          icon: CheckCircle,
-          bgColor: '#f0fdf4',
-          borderColor: '#16a34a',
-          iconColor: '#16a34a',
-          label: 'Order Completed',
-          labelColor: '#166534',
-        };
-      }
-      if (notification.title?.toLowerCase().includes('pending') || notification.title?.toLowerCase().includes('created')) {
-        return {
-          icon: ShoppingCart,
-          bgColor: '#f0f9ff',
-          borderColor: '#0284c7',
-          iconColor: '#0284c7',
-          label: 'New Order',
-          labelColor: '#075985',
-        };
-      }
-      return {
-        icon: ShoppingCart,
-        bgColor: '#f0f9ff',
-        borderColor: '#0284c7',
-        iconColor: '#0284c7',
-        label: 'Order Update',
-        labelColor: '#075985',
-      };
-    }
-
-    // System notifications
-    if (severity === 'error') {
-      return {
-        icon: AlertCircle,
-        bgColor: '#fef2f2',
-        borderColor: '#dc2626',
-        iconColor: '#dc2626',
-        label: 'System Error',
-        labelColor: '#991b1b',
-      };
-    }
-
-    return {
-      icon: Info,
-      bgColor: '#f9fafb',
-      borderColor: '#6b7280',
-      iconColor: '#6b7280',
-      label: 'System Notification',
-      labelColor: '#374151',
-    };
   };
 
-  // Format time ago
-  const formatTimeAgo = (date) => {
-    const now = new Date();
-    const notificationDate = new Date(date);
-    const diffInSeconds = Math.floor((now - notificationDate) / 1000);
+  const stats = useMemo(() => {
+    const unread = notifications.filter((n) => !n.read).length;
+    const stockAlerts = notifications.filter((n) => categorizeNotification(n) === 'inventory').length;
+    const orders = notifications.filter((n) => categorizeNotification(n) === 'order').length;
+    const system = notifications.filter((n) => categorizeNotification(n) === 'system').length;
+    const readCount = notifications.length - unread;
+    return { total: notifications.length, unread, stockAlerts, orders, system, readCount };
+  }, [notifications]);
 
-    if (diffInSeconds < 60) return 'Just now';
-    if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
-    if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
-    if (diffInSeconds < 604800) return `${Math.floor(diffInSeconds / 86400)}d ago`;
-    return notificationDate.toLocaleDateString();
-  };
+  const filteredNotifications = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return notifications.filter((notif) => {
+      if (filter === 'unread' && notif.read) return false;
+      if (filter === 'inventory' && categorizeNotification(notif) !== 'inventory') return false;
+      if (filter === 'order' && categorizeNotification(notif) !== 'order') return false;
+      if (filter === 'system' && categorizeNotification(notif) !== 'system') return false;
 
-  // Filter notifications
-  const filteredNotifications = notifications.filter((notif) => {
-    if (filter === 'unread' && notif.read) return false;
-    if (filter === 'inventory' && !notif.type?.toUpperCase().includes('INVENTORY')) return false;
-    if (filter === 'order' && !notif.type?.toUpperCase().includes('ORDER')) return false;
-    if (filter === 'system' && !notif.type?.toUpperCase().includes('SYSTEM')) return false;
-    return true;
-  });
-
-  const unreadCount = notifications.filter((n) => !n.read).length;
+      if (q) {
+        const hay = `${notif.title || ''} ${notif.message || ''} ${notif.type || ''}`.toLowerCase();
+        return hay.includes(q);
+      }
+      return true;
+    });
+  }, [notifications, filter, searchTerm]);
 
   if (loading) {
-    return <div className="card"><div className="empty-state"><div className="empty-state-title">Loading notifications…</div></div></div>;
+    return (
+      <div className="card">
+        <div className="empty-state">
+          <div className="empty-state-title">Loading notifications…</div>
+        </div>
+      </div>
+    );
   }
 
   return (
     <div>
-      {/* Page Header */}
-      <div className="page-header">
+      {/* Header */}
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
         <div>
-          <h1 className="page-title">Notifications</h1>
+          <h1 className="page-title">Notification Center</h1>
           <p className="page-subtitle">
-            {unreadCount > 0 ? `${unreadCount} unread notification${unreadCount !== 1 ? 's' : ''}` : 'All caught up!'}
+            {stats.unread > 0
+              ? `You have ${stats.unread} unread operational alert${stats.unread !== 1 ? 's' : ''} requiring attention.`
+              : 'All caught up — no unread alerts across your warehouses.'}
           </p>
         </div>
-        {unreadCount > 0 && (
-          <button className="btn btn-primary" type="button" onClick={handleMarkAllRead}>
-            ✓ Mark all as read
-          </button>
-        )}
-      </div>
 
-      {/* Filter Tabs */}
-      <div style={{ marginBottom: '20px' }}>
-        <div style={{
-          display: 'flex',
-          gap: '8px',
-          borderBottom: '2px solid #e5e7eb',
-          paddingBottom: '0',
-        }}>
-          {[
-            { value: 'all', label: 'All', count: notifications.length },
-            { value: 'unread', label: 'Unread', count: unreadCount },
-            { value: 'inventory', label: '📦 Inventory', count: notifications.filter(n => n.type?.includes('INVENTORY')).length },
-            { value: 'order', label: '🛒 Orders', count: notifications.filter(n => n.type?.includes('ORDER')).length },
-            { value: 'system', label: '⚙️ System', count: notifications.filter(n => n.type?.includes('SYSTEM')).length },
-          ].map((tab) => (
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            className="btn btn-secondary"
+            type="button"
+            onClick={() => loadNotifications(true)}
+            disabled={refreshing}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+          >
+            <RefreshCw size={15} />
+            Refresh
+          </button>
+          {stats.readCount > 0 && (
             <button
-              key={tab.value}
+              className="btn btn-secondary"
               type="button"
-              onClick={() => setFilter(tab.value)}
-              style={{
-                padding: '12px 20px',
-                border: 'none',
-                background: 'transparent',
-                cursor: 'pointer',
-                fontSize: '14px',
-                fontWeight: filter === tab.value ? '600' : '500',
-                color: filter === tab.value ? '#3b82f6' : '#6b7280',
-                borderBottom: filter === tab.value ? '3px solid #3b82f6' : '3px solid transparent',
-                marginBottom: '-2px',
-                transition: 'all 0.2s',
-              }}
+              onClick={handleClearRead}
+              disabled={refreshing}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
             >
-              {tab.label} {tab.count > 0 && (
-                <span style={{
-                  marginLeft: '6px',
-                  padding: '2px 8px',
-                  borderRadius: '12px',
-                  fontSize: '12px',
-                  fontWeight: '600',
-                  background: filter === tab.value ? '#dbeafe' : '#f3f4f6',
-                  color: filter === tab.value ? '#1e40af' : '#6b7280',
-                }}>
-                  {tab.count}
-                </span>
-              )}
+              <Trash2 size={15} />
+              Clear Read
             </button>
-          ))}
+          )}
+          {stats.unread > 0 && (
+            <button
+              className="btn btn-primary"
+              type="button"
+              onClick={handleMarkAllRead}
+              disabled={refreshing}
+              style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+            >
+              <CheckCheck size={16} />
+              Mark All Read
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Error Message */}
+      {/* KPI Strip */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+          gap: '16px',
+          marginBottom: '22px',
+        }}
+      >
+        {[
+          { label: 'Total Alerts', value: stats.total, color: '#2563eb', bg: '#eff6ff' },
+          { label: 'Unread', value: stats.unread, color: '#dc2626', bg: '#fef2f2' },
+          { label: 'Stock Alerts', value: stats.stockAlerts, color: '#d97706', bg: '#fffbeb' },
+          { label: 'Order Updates', value: stats.orders, color: '#059669', bg: '#ecfdf5' },
+        ].map((kpi) => (
+          <div
+            key={kpi.label}
+            className="card"
+            style={{
+              padding: '18px 20px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              margin: 0,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#6b7280', marginBottom: '4px' }}>
+                {kpi.label}
+              </div>
+              <div style={{ fontSize: '26px', fontWeight: 700, color: '#111827' }}>{kpi.value}</div>
+            </div>
+            <div
+              style={{
+                width: '40px',
+                height: '40px',
+                borderRadius: '10px',
+                background: kpi.bg,
+                color: kpi.color,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Bell size={18} />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div
+        className="card"
+        style={{
+          padding: '14px 18px',
+          marginBottom: '18px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '12px',
+        }}
+      >
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {[
+            { value: 'all', label: 'All', count: stats.total },
+            { value: 'unread', label: 'Unread', count: stats.unread },
+            { value: 'inventory', label: 'Stock Alerts', count: stats.stockAlerts },
+            { value: 'order', label: 'Orders', count: stats.orders },
+            { value: 'system', label: 'System', count: stats.system },
+          ].map((tab) => {
+            const active = filter === tab.value;
+            return (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setFilter(tab.value)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '999px',
+                  border: active ? '1px solid #2563eb' : '1px solid #e2eaf4',
+                  background: active ? '#2563eb' : '#ffffff',
+                  color: active ? '#ffffff' : '#4b5563',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  transition: 'all 0.15s',
+                }}
+              >
+                <span>{tab.label}</span>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    padding: '1px 7px',
+                    borderRadius: '999px',
+                    background: active ? 'rgba(255,255,255,0.2)' : '#f3f4f6',
+                    color: active ? '#ffffff' : '#6b7280',
+                  }}
+                >
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ position: 'relative', minWidth: '240px', flex: '1 1 240px', maxWidth: '320px' }}>
+          <Search
+            size={16}
+            style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#9ca3af' }}
+          />
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search alerts, SKUs, hubs..."
+            style={{
+              width: '100%',
+              padding: '9px 12px 9px 36px',
+              borderRadius: '10px',
+              border: '1px solid #e5e7eb',
+              fontSize: '13.5px',
+              outline: 'none',
+            }}
+          />
+        </div>
+      </div>
+
       {error && (
-        <div style={{
-          padding: '12px 16px',
-          marginBottom: '20px',
-          borderRadius: '8px',
-          background: '#fef2f2',
-          color: '#b91c1c',
-          fontSize: '14px',
-          border: '1px solid #fecaca',
-        }}>
+        <div
+          role="alert"
+          style={{
+            padding: '12px 16px',
+            marginBottom: '16px',
+            borderRadius: '10px',
+            background: '#fef2f2',
+            color: '#b91c1c',
+            fontSize: '13.5px',
+            border: '1px solid #fecaca',
+          }}
+        >
           {error}
         </div>
       )}
 
-      {/* Notifications List */}
+      {/* Notification Feed */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        {filteredNotifications.length ? filteredNotifications.map((notification) => {
-          const style = getNotificationStyle(notification);
-          const Icon = style.icon;
+        {filteredNotifications.length ? (
+          filteredNotifications.map((notification) => {
+            const meta = getNotificationMeta(notification);
+            const Icon = meta.icon;
+            const isBusy = busyId === notification.id;
 
-          return (
-            <div
-              key={notification.id}
-              style={{
-                background: notification.read ? '#ffffff' : style.bgColor,
-                border: `2px solid ${notification.read ? '#e5e7eb' : style.borderColor}`,
-                borderRadius: '12px',
-                padding: '20px',
-                boxShadow: notification.read ? 'none' : '0 2px 8px rgba(0, 0, 0, 0.08)',
-                transition: 'all 0.2s',
-                position: 'relative',
-                opacity: notification.read ? 0.75 : 1,
-              }}
-            >
-              {/* Unread Indicator Dot */}
-              {!notification.read && (
-                <div style={{
-                  position: 'absolute',
-                  top: '20px',
-                  right: '20px',
-                  width: '10px',
-                  height: '10px',
-                  borderRadius: '50%',
-                  background: style.iconColor,
-                  boxShadow: `0 0 0 3px ${style.bgColor}`,
-                }}></div>
-              )}
-
-              <div style={{ display: 'flex', gap: '16px' }}>
-                {/* Icon */}
-                <div style={{
-                  minWidth: '48px',
-                  height: '48px',
-                  borderRadius: '12px',
-                  background: style.bgColor,
-                  border: `2px solid ${style.borderColor}`,
+            return (
+              <div
+                key={notification.id}
+                style={{
+                  background: '#ffffff',
+                  border: '1px solid #e5e7eb',
+                  borderLeft: `4px solid ${notification.read ? '#d1d5db' : meta.accent}`,
+                  borderRadius: '14px',
+                  padding: '18px 20px',
+                  boxShadow: notification.read
+                    ? 'none'
+                    : '0 4px 14px rgba(15, 23, 42, 0.06)',
+                  opacity: notification.read ? 0.8 : 1,
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: style.iconColor,
-                }}>
-                  <Icon size={24} />
+                  gap: '16px',
+                  alignItems: 'flex-start',
+                  transition: 'all 0.2s',
+                }}
+              >
+                <div
+                  style={{
+                    width: '44px',
+                    height: '44px',
+                    borderRadius: '12px',
+                    background: meta.tint,
+                    color: meta.accent,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Icon size={20} />
                 </div>
 
-                {/* Content */}
-                <div style={{ flex: 1 }}>
-                  {/* Header */}
-                  <div style={{ 
-                    display: 'flex', 
-                    alignItems: 'center', 
-                    gap: '10px',
-                    marginBottom: '8px',
-                    flexWrap: 'wrap',
-                  }}>
-                    <span style={{
-                      padding: '3px 10px',
-                      borderRadius: '6px',
-                      fontSize: '11px',
-                      fontWeight: '600',
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.5px',
-                      background: style.bgColor,
-                      color: style.labelColor,
-                      border: `1px solid ${style.borderColor}`,
-                    }}>
-                      {style.label}
-                    </span>
-                    
-                    <div style={{ 
-                      display: 'flex', 
-                      alignItems: 'center', 
-                      gap: '6px',
-                      color: '#9ca3af',
-                      fontSize: '13px',
-                    }}>
-                      <Clock size={14} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      flexWrap: 'wrap',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span
+                        style={{
+                          padding: '3px 10px',
+                          borderRadius: '999px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.04em',
+                          background: meta.badgeBg,
+                          color: meta.badgeColor,
+                        }}
+                      >
+                        {meta.label}
+                      </span>
+                      {!notification.read && (
+                        <span
+                          style={{
+                            width: '8px',
+                            height: '8px',
+                            borderRadius: '50%',
+                            background: meta.accent,
+                            display: 'inline-block',
+                          }}
+                          title="Unread"
+                        />
+                      )}
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        fontSize: '12.5px',
+                        color: '#6b7280',
+                      }}
+                    >
+                      <Clock size={13} />
                       <span>{formatTimeAgo(notification.createdAt)}</span>
                     </div>
                   </div>
 
-                  {/* Title */}
-                  <h4 style={{
-                    margin: '0 0 8px 0',
-                    fontSize: '16px',
-                    fontWeight: '600',
-                    color: '#111827',
-                  }}>
+                  <h4 style={{ margin: '0 0 4px', fontSize: '15.5px', fontWeight: 600, color: '#111827' }}>
                     {notification.title || 'Notification'}
                   </h4>
-
-                  {/* Message */}
-                  <p style={{
-                    margin: '0 0 16px 0',
-                    fontSize: '14px',
-                    color: '#6b7280',
-                    lineHeight: '1.6',
-                  }}>
+                  <p style={{ margin: '0 0 14px', fontSize: '13.5px', color: '#4b5563', lineHeight: 1.55 }}>
                     {notification.message || 'No additional details provided.'}
                   </p>
 
-                  {/* Actions */}
-                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => navigate(meta.actionPath)}
+                      style={{ display: 'flex', alignItems: 'center', gap: '5px' }}
+                    >
+                      {meta.actionLabel}
+                      <ArrowRight size={13} />
+                    </button>
+
                     {!notification.read && (
                       <button
                         type="button"
                         onClick={() => handleMarkRead(notification.id)}
+                        disabled={isBusy}
                         style={{
-                          padding: '6px 14px',
-                          fontSize: '13px',
-                          fontWeight: '500',
-                          borderRadius: '6px',
-                          border: `1px solid ${style.borderColor}`,
-                          background: '#ffffff',
-                          color: style.iconColor,
+                          padding: '6px 12px',
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                          borderRadius: '8px',
+                          border: '1px solid #c7d2fe',
+                          background: '#eef2ff',
+                          color: '#4338ca',
                           cursor: 'pointer',
-                          transition: 'all 0.2s',
-                        }}
-                        onMouseOver={(e) => {
-                          e.target.style.background = style.bgColor;
-                        }}
-                        onMouseOut={(e) => {
-                          e.target.style.background = '#ffffff';
                         }}
                       >
-                        ✓ Mark as read
+                        Mark as read
                       </button>
                     )}
-                    
+
                     <button
                       type="button"
                       onClick={() => handleDelete(notification.id)}
+                      disabled={isBusy}
                       style={{
-                        padding: '6px 14px',
-                        fontSize: '13px',
-                        fontWeight: '500',
-                        borderRadius: '6px',
+                        padding: '6px 10px',
+                        fontSize: '12.5px',
+                        fontWeight: 500,
+                        borderRadius: '8px',
                         border: '1px solid #e5e7eb',
                         background: '#ffffff',
                         color: '#6b7280',
                         cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '6px',
-                        transition: 'all 0.2s',
-                      }}
-                      onMouseOver={(e) => {
-                        e.target.style.background = '#fef2f2';
-                        e.target.style.color = '#dc2626';
-                        e.target.style.borderColor = '#fecaca';
-                      }}
-                      onMouseOut={(e) => {
-                        e.target.style.background = '#ffffff';
-                        e.target.style.color = '#6b7280';
-                        e.target.style.borderColor = '#e5e7eb';
+                        gap: '5px',
+                        marginLeft: 'auto',
                       }}
                     >
-                      <Trash2 size={14} />
-                      Delete
+                      <Trash2 size={13} />
+                      Dismiss
                     </button>
                   </div>
                 </div>
               </div>
-            </div>
-          );
-        }) : (
+            );
+          })
+        ) : (
           <div className="card">
             <div className="empty-state">
-              <div style={{ fontSize: '48px', marginBottom: '16px' }}>📭</div>
+              <Bell size={40} style={{ color: '#9ca3af', marginBottom: '12px' }} />
               <div className="empty-state-title">
-                {filter === 'all' ? 'No notifications yet' : `No ${filter} notifications`}
+                {searchTerm
+                  ? 'No matching notifications'
+                  : filter === 'all'
+                    ? 'You are all caught up'
+                    : `No ${filter} notifications`}
               </div>
               <div className="empty-state-description">
-                {filter === 'all' 
-                  ? 'You\'ll see updates about inventory, orders, and system events here.' 
-                  : `Try selecting a different filter to see other notifications.`}
+                {searchTerm
+                  ? 'Try clearing your search or switching category tabs.'
+                  : 'Stock alerts, order updates, and system events will appear here.'}
               </div>
             </div>
           </div>
